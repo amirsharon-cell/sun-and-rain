@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sun and Rain</title>
-<meta name="claude:search" content="A one-screen hourly weather view for a single town showing two things: how much sun there is for home solar panels, and when it will rain. Each hour is a row with a yellow sun bar and a blue rain bar, with today and tomorrow tabs and short summaries of the best solar hours and the dry windows for going outside.">
+<meta name="claude:search" content="A one-screen hourly weather view for a single town showing two things: how much sun there is for home solar panels, and when it will rain. Each hour is a row with a yellow sun bar and a blue rain bar, blended from several forecast models with ensemble rain odds, plus a live radar loop, today and tomorrow tabs and short summaries.">
 <meta name="apple-mobile-web-app-title" content="Sun &amp; Rain">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -12,29 +12,32 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='24' cy='24' r='14' fill='%23f5b301'/%3E%3Cpath d='M40 30a10 10 0 0 1 19 4 8 8 0 0 1-3 15H30a8 8 0 0 1 1-16 10 10 0 0 1 9-3z' fill='%232f6fdb'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
 /* VOICE: calm, practical, glanceable in two seconds before a walk.
    IDEA: a printed tide-table for the sky: one row per hour, sun on the left, rain on the right.
-   PICTURE: the hourly rows themselves, warm yellow bars and cool blue bars side by side.
+   PICTURE: the hourly rows themselves, warm yellow bars and cool blue bars side by side; radar below.
    COLOUR and TYPE: sun yellow #f5b301, rain blue #2f6fdb, white ground; Inter Tight + Inter.
-   LAYOUT: town and day tabs, two summary cards, then the hour table; one column on phones. */
+   LAYOUT: town and day tabs, two summary cards, the hour table, then the radar loop. */
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1419);--ink:light-dark(#14181f,#e9edf2);--mute:light-dark(#66707d,#95a0ad);--line:light-dark(#e7eaee,#232b35);--sun:#f5b301;--sunsoft:light-dark(#fff4cf,#3a2f0c);--rain:#2f6fdb;--rainsoft:light-dark(#e3ecfc,#132544);--now:light-dark(#fffbea,#1b2128)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
 .wrap{max-width:860px;margin:0 auto;padding:clamp(18px,4vw,40px) max(4vw,14px)}
 h1{font:700 clamp(30px,6vw,44px)/1.05 "Inter Tight",Inter,sans-serif;margin:0;text-wrap:balance}
+h2.sec{font:700 22px/1.2 "Inter Tight",Inter,sans-serif;margin:28px 0 8px}
 .sub{color:var(--mute);font-size:14px;margin-top:6px}
 .tabs{display:flex;gap:8px;margin:20px 0 16px;flex-wrap:wrap}
-.tabs button{font:600 16px Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer}
+.tabs button,.rbtn{font:600 16px Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer}
 .tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-.tabs button:focus-visible{outline:3px solid var(--rain);outline-offset:2px}
+button:focus-visible{outline:3px solid var(--rain);outline-offset:2px}
 .cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .card{border-radius:14px;padding:16px 18px}
 .card.sun{background:var(--sunsoft)}.card.rain{background:var(--rainsoft)}
 .card h2{font:700 13px Inter,sans-serif;margin:0 0 4px;color:var(--mute)}
 .big{font:700 clamp(22px,4vw,28px)/1.15 "Inter Tight",Inter,sans-serif}
 .card p{margin:6px 0 0;font-size:15px}
+.conf{font-size:13px;color:var(--mute);margin-top:6px}
 table{width:100%;border-collapse:collapse;margin-top:18px;font-size:15px}
 th{font:600 13px Inter,sans-serif;color:var(--mute);text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}
 td{padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
@@ -43,16 +46,20 @@ tr.night td{color:var(--mute)}
 tr.now td{background:var(--now)}tr.now td.t::after{content:" now";font:600 11px Inter;color:var(--rain)}
 tr.past td{opacity:.45}
 .bar{display:flex;align-items:center;gap:8px}
-.track{flex:1;height:14px;border-radius:7px;background:var(--line);overflow:hidden}
+.track{flex:1;height:14px;border-radius:7px;background:var(--line);overflow:hidden;position:relative}
 .fill{height:100%;border-radius:7px}
 .sunf{background:var(--sun)}.rainf{background:var(--rain)}
-.v{font-size:13px;white-space:nowrap;width:6.6em;text-align:right;font-variant-numeric:tabular-nums}
+.v{font-size:13px;white-space:nowrap;width:7.4em;text-align:right;font-variant-numeric:tabular-nums}
 .tag{font-size:12px;font-weight:600;padding:1px 7px;border-radius:999px;white-space:nowrap}
 .tag.wet{background:var(--rain);color:#fff}.tag.maybe{background:var(--rainsoft);color:var(--ink)}
+.agree{font-size:11px;color:var(--mute);white-space:nowrap}
 .foot{color:var(--mute);font-size:13px;margin-top:18px}
 .foot a{color:inherit}
 .err{padding:16px;border-radius:12px;background:var(--rainsoft);margin-top:16px}
-@media(max-width:600px){.cards{grid-template-columns:minmax(0,1fr)}.v{width:5.2em;font-size:12px}td{padding:5px 4px}th{padding:6px 4px}.temp{display:none}}
+#map{height:340px;border-radius:14px;overflow:hidden;background:var(--line)}
+.rbar{display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap}
+#rtime{font:600 15px "Inter Tight",Inter,sans-serif;font-variant-numeric:tabular-nums}
+@media(max-width:600px){.cards{grid-template-columns:minmax(0,1fr)}.v{width:5.6em;font-size:12px}td{padding:5px 4px}th{padding:6px 4px}.temp,.agree{display:none}#map{height:280px}}
 @media(prefers-reduced-motion:no-preference){.fill{transition:width .4s ease}}
 </style>
 </head>
@@ -63,22 +70,29 @@ tr.past td{opacity:.45}
   <div class="tabs" id="tabs"></div>
   <div class="cards">
     <div class="card sun"><h2>Solar panels</h2><div class="big" id="sunBig">…</div><p id="sunTxt"></p></div>
-    <div class="card rain"><h2>Rain and dog walks</h2><div class="big" id="rainBig">…</div><p id="rainTxt"></p></div>
+    <div class="card rain"><h2>Rain and dog walks</h2><div class="big" id="rainBig">…</div><p id="rainTxt"></p><div class="conf" id="rainConf"></div></div>
   </div>
   <div id="out"></div>
-  <p class="foot">Forecast from <a href="https://open-meteo.com/">Open-Meteo</a> for Tel Mond (32.25° N, 34.92° E), Israel time. Each row covers that hour (09 = 09:00 to 10:00). Sun is sunlight reaching flat ground in W/m²: 350+ counts as strong sun here, under 150 your panels make little. A walk window is an hour with under 30% rain chance and no rain expected. These cut-offs are my guesses and easy to change. Refreshes every 30 minutes.</p>
+  <h2 class="sec">Rain radar, last 2 hours</h2>
+  <div id="map" role="img" aria-label="Rain radar map around Tel Mond"></div>
+  <div class="rbar"><button type="button" class="rbtn" id="rplay">Pause</button><span id="rtime">Loading radar…</span></div>
+  <p class="foot">Forecast blends six models from <a href="https://open-meteo.com/">Open-Meteo</a> (DWD ICON, ECMWF IFS, ECMWF AIFS, NOAA GFS, UK Met Office, Météo-France): bars show the middle value. Rain chance is the share of ECMWF's 51 ensemble runs that rain in that hour; "4/6" shows how many models expect rain. Radar from <a href="https://www.rainviewer.com/">RainViewer</a>, map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. Each row covers that hour (09 = 09:00 to 10:00). Sun is sunlight on flat ground in W/m²: 350+ counts as strong here, under 150 your panels make little. A walk window is an hour with under 30% rain chance and little or no rain. Cut-offs are guesses and easy to change. Refreshes every 30 minutes.</p>
 </div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 {
 const LAT=32.2547, LON=34.9183, TZ="Asia/Jerusalem";
-const SUN_STRONG=600, SUN_GOOD=350, SUN_LOW=150, RAIN_PROB=30, SCALE=900;
-const URL="https://api.open-meteo.com/v1/forecast?latitude="+LAT+"&longitude="+LON+
- "&hourly=shortwave_radiation,cloud_cover,precipitation,precipitation_probability,temperature_2m,is_day"+
- "&daily=sunrise,sunset,precipitation_sum,shortwave_radiation_sum&timezone="+encodeURIComponent(TZ)+"&forecast_days=3";
+const SUN_GOOD=350, SUN_LOW=150, RAIN_PROB=30, SCALE=900, WET=0.1;
+const MODELS=["icon_seamless","ecmwf_ifs025","ecmwf_aifs025_single","gfs_seamless","ukmo_global_deterministic_10km","meteofrance_seamless"];
+const Q="latitude="+LAT+"&longitude="+LON+"&timezone="+encodeURIComponent(TZ)+"&forecast_days=3";
+const U_BASE="https://api.open-meteo.com/v1/forecast?"+Q+"&hourly=temperature_2m,is_day,precipitation_probability&daily=sunrise,sunset";
+const U_MULTI="https://api.open-meteo.com/v1/forecast?"+Q+"&hourly=shortwave_radiation,precipitation&models="+MODELS.join(",");
+const U_ENS="https://ensemble-api.open-meteo.com/v1/ensemble?"+Q+"&hourly=precipitation&models=ecmwf_ifs025";
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const pad=n=>String(n).padStart(2,"0");
-let data=null, day=0;
+const median=a=>{const b=a.filter(v=>v!=null&&!isNaN(v)).sort((x,y)=>x-y);if(!b.length)return null;const m=b.length>>1;return b.length%2?b[m]:(b[m-1]+b[m])/2};
+let base=null, multi=null, ens=null, day=0;
 try{day=+(sessionStorage.getItem("sr-day")||0)||0}catch(e){}
 
 function nowLocal(){
@@ -86,17 +100,31 @@ function nowLocal(){
   const g=t=>p.find(x=>x.type===t).value;
   return {date:g("year")+"-"+g("month")+"-"+g("day"),hour:+g("hour")};
 }
-// Open-Meteo hourly values for radiation and rain are for the hour ENDING at the timestamp,
-// so the row for hour h (h:00 to h+1:00) reads the value stamped h+1.
+function ensProb(i){
+  if(!ens||!ens.hourly)return null;
+  const H=ens.hourly;let wet=0,n=0;
+  for(const k in H){if(!k.startsWith("precipitation"))continue;const v=H[k][i];if(v==null)continue;n++;if(v>=WET)wet++}
+  return n?Math.round(wet/n*100):null;
+}
+// Rain and radiation values cover the hour ENDING at the timestamp, so row h reads stamp h+1.
 function hoursFor(date){
-  const H=data.hourly, rows=[];
+  const T=base.hourly.time, rows=[];
+  const nextDay=(()=>{const d=new Date(date+"T12:00Z");d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10)})();
   for(let h=0;h<24;h++){
-    const stamp=h===23?null:date+"T"+pad(h+1)+":00";
-    let i=stamp?H.time.indexOf(stamp):H.time.indexOf(date+"T23:00")+1;
-    if(i<0||i>=H.time.length)continue;
-    rows.push({h,sun:H.shortwave_radiation[i]??0,cloud:H.cloud_cover[i],mm:H.precipitation[i]??0,
-      prob:H.precipitation_probability[i]??0,temp:H.temperature_2m[H.time.indexOf(date+"T"+pad(h)+":00")],
-      day:H.is_day[i]||H.is_day[Math.max(0,i-1)]});
+    const stamp=h===23?nextDay+"T00:00":date+"T"+pad(h+1)+":00";
+    const i=T.indexOf(stamp), i0=T.indexOf(date+"T"+pad(h)+":00");
+    if(i<0)continue;
+    const MH=multi.hourly, ET=ens&&ens.hourly?ens.hourly.time:null;
+    const suns=MODELS.map(m=>MH["shortwave_radiation_"+m]?.[i]);
+    const rains=MODELS.map(m=>MH["precipitation_"+m]?.[i]);
+    const valid=rains.filter(v=>v!=null);
+    const ei=ET?ET.indexOf(stamp):-1;
+    let prob=ei>=0?ensProb(ei):null;
+    if(prob==null)prob=base.hourly.precipitation_probability[i]??0;
+    rows.push({h,sun:median(suns)??0,mm:median(rains)??0,prob,
+      agree:valid.filter(v=>v>=WET).length, nmod:valid.length,
+      temp:i0>=0?base.hourly.temperature_2m[i0]:null,
+      day:base.hourly.is_day[i]||(i0>=0&&base.hourly.is_day[i0])});
   }
   return rows;
 }
@@ -108,58 +136,106 @@ function windows(rows,test){
 }
 const fmtW=w=>w.map(([a,b])=>pad(a)+":00–"+pad(b)+":00").join(", ");
 const t5=iso=>iso.slice(11,16);
+const isWet=r=>r.prob>=RAIN_PROB||r.mm>=0.2;
 
 function render(){
-  const now=nowLocal(), D=data.daily, date=D.time[day];
-  const label=day===0?"Today":day===1?"Tomorrow":new Date(date+"T12:00").toLocaleDateString("en-GB",{weekday:"long"});
+  const now=nowLocal(), D=base.daily, date=D.time[day];
+  const label=day===0?"Today":"Tomorrow";
   $("tabs").innerHTML=D.time.slice(0,2).map((d,i)=>{
     const n=i===0?"Today":"Tomorrow";
     const w=new Date(d+"T12:00").toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"});
     return '<button type="button" data-d="'+i+'" aria-pressed="'+(i===day)+'">'+n+" · "+esc(w)+"</button>"}).join("");
   const rows=hoursFor(date);
   const isToday=date===now.date;
-  // Sun summary
-  const kwh=(D.shortwave_radiation_sum[day]||0)/3.6;
+  // Sun
+  const kwh=rows.reduce((a,r)=>a+r.sun,0)/1000;
   const strong=windows(rows,r=>r.sun>=SUN_GOOD), some=windows(rows,r=>r.sun>=SUN_LOW);
   const peak=rows.reduce((a,r)=>r.sun>a.sun?r:a,rows[0]);
   $("sunBig").textContent=strong.length?"Strongest "+fmtW(strong):some.length?"Weak sun only":"Almost no sun";
   $("sunTxt").textContent=(some.length?"Panels producing "+fmtW(some)+". ":"")+"Peak around "+pad(peak.h)+":00 ("+Math.round(peak.sun)+" W/m²). "+
     "Day total "+kwh.toFixed(1)+" kWh/m². Sunrise "+t5(D.sunrise[day])+", sunset "+t5(D.sunset[day])+".";
-  // Rain summary
+  // Rain
   const wake=rows.filter(r=>r.h>=6&&r.h<=22&&(!isToday||r.h>=now.hour));
-  const wet=windows(wake,r=>r.prob>=RAIN_PROB||r.mm>=0.1), dry=windows(wake,r=>r.prob<RAIN_PROB&&r.mm<0.1);
-  const total=D.precipitation_sum[day]||0;
+  const wet=windows(wake,isWet), dry=windows(wake,r=>!isWet(r));
+  const total=rows.reduce((a,r)=>a+r.mm,0);
   if(!wet.length){$("rainBig").textContent=isToday?"Dry for the rest of the day":"Dry all day";
     $("rainTxt").textContent="Any time works for the dog. Highest rain chance "+Math.max(0,...rows.map(r=>r.prob))+"%.";}
   else{$("rainBig").textContent="Rain likely "+fmtW(wet);
-    $("rainTxt").textContent=(dry.length?"Walk windows: "+fmtW(dry)+". ":"No dry window between 06:00 and 23:00. ")+"About "+total.toFixed(1)+" mm in total.";}
+    $("rainTxt").textContent=(dry.length?"Walk windows: "+fmtW(dry)+". ":"No dry window between 06:00 and 23:00. ")+"About "+total.toFixed(1)+" mm in total (middle of the models).";}
+  // Model spread for the day
+  const MH=multi.hourly, T=base.hourly.time;
+  const dayTotals=MODELS.map(m=>{const a=MH["precipitation_"+m];if(!a)return null;let s=0;rows.forEach(r=>{const st=r.h===23?null:date+"T"+pad(r.h+1)+":00";const i=st?T.indexOf(st):T.indexOf(date+"T23:00")+1;if(i>=0&&a[i]!=null)s+=a[i]});return s}).filter(v=>v!=null);
+  if(dayTotals.length>1){const lo=Math.min(...dayTotals),hi=Math.max(...dayTotals);
+    const spread=hi-lo, conf=hi<0.5?"Models agree: dry.":spread<=Math.max(2,hi*0.5)?"Models mostly agree.":"Models disagree, so treat amounts loosely.";
+    $("rainConf").textContent=conf+" Range "+lo.toFixed(1)+"–"+hi.toFixed(1)+" mm across "+dayTotals.length+" models.";}
   // Table
   const show=rows.filter(r=>r.h>=5);
-  $("out").innerHTML='<table><thead><tr><th>Hour</th><th>Sun for panels</th><th>Rain</th><th class="temp">°C</th></tr></thead><tbody>'+
+  $("out").innerHTML='<table><thead><tr><th>Hour</th><th>Sun for panels</th><th>Rain chance</th><th class="temp">°C</th></tr></thead><tbody>'+
    show.map(r=>{
     const cls=[(!r.day&&r.sun<5)?"night":"",isToday&&r.h===now.hour?"now":"",isToday&&r.h<now.hour?"past":""].join(" ");
     const sw=Math.min(100,r.sun/SCALE*100), rw=Math.min(100,r.prob);
     const sunTxt=r.sun<5?"–":Math.round(r.sun)+" W/m²";
-    const tag=r.mm>=0.5||r.prob>=60?'<span class="tag wet">'+(r.mm>=0.1?r.mm.toFixed(1)+" mm":"rain")+"</span>":
-      (r.prob>=RAIN_PROB||r.mm>=0.1)?'<span class="tag maybe">'+(r.mm>=0.1?r.mm.toFixed(1)+" mm":"maybe")+"</span>":"";
+    const mmTxt=r.mm>=0.1?r.mm.toFixed(1)+" mm":"";
+    const tag=(r.mm>=0.5||r.prob>=60)?'<span class="tag wet">'+(mmTxt||"rain")+"</span>":
+      isWet(r)||r.mm>=0.1?'<span class="tag maybe">'+(mmTxt||"maybe")+"</span>":"";
+    const ag=r.agree?'<span class="agree"> '+r.agree+"/"+r.nmod+"</span>":"";
     return '<tr class="'+cls+'"><td class="t">'+pad(r.h)+'</td>'+
      '<td><div class="bar"><div class="track"><div class="fill sunf" style="width:'+sw.toFixed(1)+'%"></div></div><span class="v">'+sunTxt+'</span></div></td>'+
-     '<td><div class="bar"><div class="track"><div class="fill rainf" style="width:'+rw+'%"></div></div><span class="v">'+r.prob+'% '+tag+'</span></div></td>'+
+     '<td><div class="bar"><div class="track"><div class="fill rainf" style="width:'+rw+'%"></div></div><span class="v">'+r.prob+'% '+tag+ag+'</span></div></td>'+
      '<td class="temp">'+(r.temp==null?"":Math.round(r.temp))+'</td></tr>'}).join("")+"</tbody></table>";
-  $("sub").textContent=label+" in Tel Mond · updated "+new Date().toLocaleTimeString("en-GB",{timeZone:TZ,hour:"2-digit",minute:"2-digit"});
+  $("sub").textContent=label+" in Tel Mond · updated "+new Date().toLocaleTimeString("en-GB",{timeZone:TZ,hour:"2-digit",minute:"2-digit"})+(ens&&ens.hourly?"":" · ensemble unavailable, using single-model rain chance");
 }
+async function getJSON(u){const r=await fetch(u);if(!r.ok)throw new Error("HTTP "+r.status);const j=await r.json();if(j.error)throw new Error(j.reason||"error");return j}
 async function load(){
   try{
-    const r=await fetch(URL);if(!r.ok)throw new Error("HTTP "+r.status);
-    data=await r.json();render();
-  }catch(e){
-    $("out").innerHTML='<div class="err">Could not reach the forecast service ('+esc(e.message)+'). Check the connection; it will try again in 30 minutes.</div>';
+    const [b,m,e]=await Promise.allSettled([getJSON(U_BASE),getJSON(U_MULTI),getJSON(U_ENS)]);
+    if(b.status!=="fulfilled")throw b.reason;
+    if(m.status!=="fulfilled")throw m.reason;
+    base=b.value;multi=m.value;ens=e.status==="fulfilled"?e.value:null;
+    render();
+  }catch(err){
+    $("out").innerHTML='<div class="err">Could not reach the forecast service ('+esc(err.message)+'). Check the connection; it will try again in 30 minutes.</div>';
     $("sub").textContent="Forecast not loaded";
   }
 }
-$("tabs").addEventListener("click",e=>{const b=e.target.closest("button");if(!b||!data)return;
+$("tabs").addEventListener("click",e=>{const b=e.target.closest("button");if(!b||!base)return;
   day=+b.dataset.d;try{sessionStorage.setItem("sr-day",day)}catch(x){}render();});
 load();setInterval(load,30*60*1000);
+
+// Radar
+let map=null,layers=[],frames=[],fi=0,timer=null,playing=true;
+const still=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;
+function showFrame(k){
+  layers.forEach((l,j)=>l.setOpacity(j===k?0.75:0));
+  const t=new Date(frames[k].time*1000).toLocaleTimeString("en-GB",{timeZone:TZ,hour:"2-digit",minute:"2-digit"});
+  $("rtime").textContent=t+(k===frames.length-1?" (latest)":"");
+}
+async function radar(){
+  if(!window.L){$("rtime").textContent="Map library did not load.";return}
+  try{
+    if(!map){
+      map=L.map("map",{zoomControl:true,attributionControl:true,maxZoom:7,minZoom:5}).setView([LAT,LON],7);
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:7,attribution:"© OpenStreetMap · RainViewer"}).addTo(map);
+      L.circleMarker([LAT,LON],{radius:6,color:"#fff",weight:2,fillColor:"#f5b301",fillOpacity:1}).addTo(map).bindTooltip("Tel Mond");
+    }
+    const j=await getJSON("https://api.rainviewer.com/public/weather-maps.json");
+    layers.forEach(l=>map.removeLayer(l));
+    frames=(j.radar&&j.radar.past)||[];
+    layers=frames.map(f=>L.tileLayer(j.host+f.path+"/256/{z}/{x}/{y}/2/1_0.png",{opacity:0,maxNativeZoom:7,maxZoom:7}).addTo(map));
+    if(!frames.length){$("rtime").textContent="No radar frames right now.";return}
+    fi=frames.length-1;showFrame(fi);
+    clearInterval(timer);
+    if(!still&&playing)timer=setInterval(()=>{fi=(fi+1)%frames.length;showFrame(fi)},700);
+    else $("rplay").textContent="Play";
+  }catch(err){$("rtime").textContent="Radar unavailable ("+err.message+")."}
+}
+$("rplay").addEventListener("click",()=>{
+  if(!frames.length)return;playing=!playing;$("rplay").textContent=playing?"Pause":"Play";
+  clearInterval(timer);
+  if(playing)timer=setInterval(()=>{fi=(fi+1)%frames.length;showFrame(fi)},700);
+  else{fi=frames.length-1;showFrame(fi)}
+});
+radar();setInterval(radar,10*60*1000);
 }
 </script>
 </body>
