@@ -75,6 +75,8 @@ tr.past td{opacity:.45}
     <div class="card rain"><h2>Rain and dog walks</h2><div class="big" id="rainBig">…</div><p id="rainTxt"></p><div class="conf" id="rainConf"></div></div>
   </div>
   <div id="out"></div>
+  <h2 class="sec">Right now at home</h2>
+  <div class="card rain" id="nowBox"><div class="big" id="nowBig">Checking the radar…</div><p id="nowTxt"></p></div>
   <h2 class="sec">Rain radar, last 2 hours</h2>
   <div id="map" role="img" aria-label="Rain radar map around Tel Mond"></div>
   <input type="range" id="rslider" min="0" max="0" value="0" aria-label="Radar time">
@@ -93,7 +95,7 @@ const KWP=13.8, TILT=20, AZIMUTH=0, PR=0.8;
 const MODELS=["icon_seamless","ecmwf_ifs025","ecmwf_aifs025_single","gfs_seamless","ukmo_global_deterministic_10km","meteofrance_seamless"];
 const Q="latitude="+LAT+"&longitude="+LON+"&timezone="+encodeURIComponent(TZ)+"&forecast_days=3";
 const U_BASE="https://api.open-meteo.com/v1/forecast?"+Q+"&hourly=temperature_2m,is_day,precipitation_probability&daily=sunrise,sunset";
-const U_MULTI="https://api.open-meteo.com/v1/forecast?"+Q+"&hourly=shortwave_radiation,global_tilted_irradiance,precipitation&tilt="+TILT+"&azimuth="+AZIMUTH+"&models="+MODELS.join(",");
+const U_MULTI="https://api.open-meteo.com/v1/forecast?"+Q+"&hourly=shortwave_radiation,global_tilted_irradiance,precipitation,showers&tilt="+TILT+"&azimuth="+AZIMUTH+"&models="+MODELS.join(",");
 const U_ENS="https://ensemble-api.open-meteo.com/v1/ensemble?"+Q+"&hourly=precipitation&models=ecmwf_ifs025";
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -124,13 +126,14 @@ function hoursFor(date){
     const MH=multi.hourly, ET=ens&&ens.hourly?ens.hourly.time:null;
     const suns=MODELS.map(m=>MH["shortwave_radiation_"+m]?.[i]);
     const rains=MODELS.map(m=>MH["precipitation_"+m]?.[i]);
+    const shw=median(MODELS.map(m=>{const p=MH["precipitation_"+m]?.[i],sh=MH["showers_"+m]?.[i];return p!=null&&sh!=null&&p>=WET?Math.min(1,sh/p):null}));
     const gti=median(MODELS.map(m=>MH["global_tilted_irradiance_"+m]?.[i]));
     const kwh=(gti??0)/1000*KWP*PR;
     const valid=rains.filter(v=>v!=null);
     const ei=ET?ET.indexOf(stamp):-1;
     let prob=ei>=0?ensProb(ei):null;
     if(prob==null)prob=base.hourly.precipitation_probability[i]??0;
-    rows.push({h,sun:median(suns)??0,kwh,mm:median(rains)??0,prob,
+    rows.push({h,sun:median(suns)??0,kwh,mm:median(rains)??0,prob,shw,
       agree:valid.filter(v=>v>=WET).length, nmod:valid.length,
       temp:i0>=0?base.hourly.temperature_2m[i0]:null,
       day:base.hourly.is_day[i]||(i0>=0&&base.hourly.is_day[i0])});
@@ -146,6 +149,8 @@ function windows(rows,test){
 const fmtW=w=>w.map(([a,b])=>pad(a)+":00–"+pad(b)+":00").join(", ");
 const t5=iso=>iso.slice(11,16);
 const isWet=r=>r.prob>=RAIN_PROB||r.mm>=0.2;
+// Showery or light hours usually have dry gaps between cells; steady rain from a front usually does not.
+const kind=r=>!isWet(r)?"dry":(r.mm<0.3||(r.shw!=null&&r.shw>=0.5&&r.mm<2))?"showers":"steady";
 
 function render(){
   const now=nowLocal(), D=base.daily, date=D.time[day];
@@ -170,7 +175,10 @@ function render(){
   if(!wet.length){$("rainBig").textContent=isToday?"Dry for the rest of the day":"Dry all day";
     $("rainTxt").textContent="Any time works for the dog. Highest rain chance "+Math.max(0,...rows.map(r=>r.prob))+"%.";}
   else{$("rainBig").textContent="Rain likely "+fmtW(wet);
-    $("rainTxt").textContent=(dry.length?"Walk windows: "+fmtW(dry)+". ":"No dry window between 06:00 and 23:00. ")+"About "+total.toFixed(1)+" mm in total (middle of the models).";}
+    const gaps=windows(wake,r=>kind(r)==="showers"), steady=windows(wake,r=>kind(r)==="steady");
+    $("rainTxt").textContent=(dry.length?"Dry windows: "+fmtW(dry)+". ":"No fully dry hour between 06:00 and 23:00. ")+
+      (gaps.length?"Showers with likely breaks for a short walk: "+fmtW(gaps)+". ":"")+(steady.length?"Steadier rain: "+fmtW(steady)+". ":"")+
+      "About "+total.toFixed(1)+" mm in total."+(isToday?" Check Right now below before you go.":"");}
   // Model spread for the day
   const MH=multi.hourly, T=base.hourly.time;
   const dayTotals=MODELS.map(m=>{const a=MH["precipitation_"+m];if(!a)return null;let s=0;rows.forEach(r=>{const st=r.h===23?null:date+"T"+pad(r.h+1)+":00";const i=st?T.indexOf(st):T.indexOf(date+"T23:00")+1;if(i>=0&&a[i]!=null)s+=a[i]});return s}).filter(v=>v!=null);
@@ -185,8 +193,9 @@ function render(){
     const sw=Math.min(100,r.sun/SCALE*100), rw=Math.min(100,r.prob);
     const sunTxt=r.sun<5?"–":r.kwh.toFixed(1)+" kWh";
     const mmTxt=r.mm>=0.1?r.mm.toFixed(1)+" mm":"";
-    const tag=(r.mm>=0.5||r.prob>=60)?'<span class="tag wet">'+(mmTxt||"rain")+"</span>":
-      isWet(r)||r.mm>=0.1?'<span class="tag maybe">'+(mmTxt||"maybe")+"</span>":"";
+    const k=kind(r);
+    const tag=k==="steady"?'<span class="tag wet">'+(mmTxt?mmTxt+" steady":"steady")+"</span>":
+      k==="showers"?'<span class="tag maybe">'+(mmTxt?mmTxt+" showers":"showers")+"</span>":r.mm>=0.1?'<span class="tag maybe">'+mmTxt+"</span>":"";
     const ag=r.agree?'<span class="agree"> '+r.agree+"/"+r.nmod+"</span>":"";
     return '<tr class="'+cls+'"><td class="t">'+pad(r.h)+'</td>'+
      '<td><div class="bar"><div class="track"><div class="fill sunf" style="width:'+sw.toFixed(1)+'%"></div></div><span class="v">'+sunTxt+'</span></div></td>'+
@@ -212,6 +221,46 @@ $("tabs").addEventListener("click",e=>{const b=e.target.closest("button");if(!b|
 load();setInterval(load,30*60*1000);
 
 // Radar: past 2 hours from RainViewer
+// "Right now" check: read the latest radar frames around home and say if rain is here, near, and coming closer.
+let lastRV=null;
+const KM_PX=40075.016*Math.cos(LAT*Math.PI/180)/(512*2**7); // km per pixel of a 512px zoom-7 radar tile
+async function rainAround(host,path,lat,lon,rKm){
+  const z=7,W=512*2**z,la=lat*Math.PI/180;
+  const gx=(lon+180)/360*W, gy=(1-Math.log(Math.tan(la)+1/Math.cos(la))/Math.PI)/2*W, R=Math.ceil(rKm/KM_PX);
+  const x0=Math.floor((gx-R)/512),x1=Math.floor((gx+R)/512),y0=Math.floor((gy-R)/512),y1=Math.floor((gy+R)/512);
+  const c=document.createElement("canvas");c.width=(x1-x0+1)*512;c.height=(y1-y0+1)*512;const g=c.getContext("2d",{willReadFrequently:true});
+  for(let tx=x0;tx<=x1;tx++)for(let ty=y0;ty<=y1;ty++){
+    const r=await fetch(host+path+"/512/"+z+"/"+tx+"/"+ty+"/2/1_0.png");if(!r.ok)throw new Error("radar tile "+r.status);
+    g.drawImage(await createImageBitmap(await r.blob()),(tx-x0)*512,(ty-y0)*512);}
+  const cx=gx-x0*512, cy=gy-y0*512, d=g.getImageData(Math.floor(cx-R),Math.floor(cy-R),2*R+1,2*R+1).data;
+  let best=null,n=0;
+  for(let yy=0;yy<=2*R;yy++)for(let xx=0;xx<=2*R;xx++){
+    if(d[(yy*(2*R+1)+xx)*4+3]<40)continue;
+    const dx=xx-R,dy=yy-R,dist=Math.hypot(dx,dy)*KM_PX;if(dist>rKm)continue;n++;
+    if(!best||dist<best.dist)best={dist,dx,dy};}
+  return {n,best};
+}
+const compass=(dx,dy)=>["north","north-east","east","south-east","south","south-west","west","north-west"][Math.round(((Math.atan2(dx,-dy)*180/Math.PI)+360)%360/45)%8];
+async function nowCheck(){
+  if(!lastRV||!lastRV.radar||!lastRV.radar.past||lastRV.radar.past.length<2)return;
+  const P=lastRV.radar.past, cur=P[P.length-1], old=P[Math.max(0,P.length-4)], h=getHome();
+  try{
+    const a=await rainAround(lastRV.host,cur.path,h.lat,h.lon,30), b=await rainAround(lastRV.host,old.path,h.lat,h.lon,30);
+    const mins=Math.round((cur.time-old.time)/60), at=hm(cur.time);
+    let big,txt;
+    if(a.best&&a.best.dist<=1.5){big="Raining at home";txt="The radar at "+at+" shows rain over your home."+(b.best&&b.best.dist<=1.5?" It was raining "+mins+" minutes earlier too.":" It arrived in the last "+mins+" minutes.")+" Drag the radar slider to see how big the shower is and which way it moves.";}
+    else if(!a.best){big="Dry, no rain within 30 km";txt="Radar at "+at+". Good time for a walk.";}
+    else{
+      const km=a.best.dist, dir=compass(a.best.dx,a.best.dy), was=b.best?b.best.dist:null;
+      const speed=was!=null?(was-km)/mins:0;
+      if(speed>0.1){const eta=Math.max(1,Math.round((km-1)/speed));
+        big=eta<=15?"Dry now, rain close and coming":"Dry now, rain about "+eta+" min away";
+        txt="Nearest rain is about "+km.toFixed(0)+" km to the "+dir+" and has come closer over the last "+mins+" minutes, so roughly "+eta+" minutes away if it keeps moving the same way. Radar at "+at+".";}
+      else{big="Dry now, rain not getting closer";txt="Nearest rain is about "+km.toFixed(0)+" km to the "+dir+(was!=null?", and it was "+was.toFixed(0)+" km away "+mins+" minutes ago":"")+". Good window for a short walk. Radar at "+at+".";}
+    }
+    $("nowBig").textContent=big;$("nowTxt").textContent=txt+" This is a rough guide from radar movement, not a forecast.";
+  }catch(err){$("nowBig").textContent="Radar check unavailable";$("nowTxt").textContent=err.message}
+}
 let map=null,tl=[],fi=0,timer=null,playing=true,homeMarker=null,nowIdx=0;
 const HOME_KEY="sr-home";
 function getHome(){try{const h=JSON.parse(localStorage.getItem(HOME_KEY)||"null");if(h&&isFinite(h.lat)&&isFinite(h.lon)&&isFinite(h.z))return h}catch(e){}return {lat:LAT,lon:LON,z:10}}
@@ -230,6 +279,7 @@ function startLoop(){clearInterval(timer);if(!still&&playing&&tl.length>1)timer=
 function clearTl(filter){tl=tl.filter(f=>{if(filter(f)){map.removeLayer(f.layer);return false}return true})}
 async function loadPast(){
   const j=await getJSON("https://api.rainviewer.com/public/weather-maps.json");
+  lastRV=j;
   clearTl(f=>!f.future);
   const past=((j.radar&&j.radar.past)||[]).map(f=>({time:f.time,future:false,
     layer:L.tileLayer(j.host+f.path+"/512/{z}/{x}/{y}/2/1_0.png",{opacity:0,tileSize:512,zoomOffset:-1,maxNativeZoom:8,maxZoom:12}).addTo(map)}));
@@ -254,9 +304,9 @@ $("rplay").addEventListener("click",()=>{if(!tl.length)return;playing=!playing;$
 $("rslider").addEventListener("input",e=>{playing=false;clearInterval(timer);$("rplay").textContent="Play";showFrame(+e.target.value)});
 $("rhome").addEventListener("click",()=>{if(!map)return;const h=getHome();map.setView([h.lat,h.lon],h.z)});
 $("rsave").addEventListener("click",()=>{if(!map)return;const c=map.getCenter();
-  try{localStorage.setItem(HOME_KEY,JSON.stringify({lat:+c.lat.toFixed(5),lon:+c.lng.toFixed(5),z:map.getZoom()}));placeHome();$("rnote").textContent="Saved on this phone. My area now brings you back here."}
+  try{localStorage.setItem(HOME_KEY,JSON.stringify({lat:+c.lat.toFixed(5),lon:+c.lng.toFixed(5),z:map.getZoom()}));placeHome();nowCheck();$("rnote").textContent="Saved on this phone. My area now brings you back here, and Right now checks this spot."}
   catch(e){$("rnote").textContent="This browser would not save it, so My area uses the Tel Mond default."}});
-radar();setInterval(radar,10*60*1000);
+radar().then(nowCheck);setInterval(()=>radar().then(nowCheck),10*60*1000);
 try{localStorage.removeItem("sr-rbkey")}catch(e){}
 }
 </script>
