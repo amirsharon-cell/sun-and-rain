@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sun and Rain</title>
-<meta name="claude:search" content="A one-screen hourly weather view for a single town showing two things: how much sun there is for home solar panels, and when it will rain. Each hour is a row with a yellow sun bar and a blue rain bar, blended from several forecast models with ensemble rain odds, plus a radar loop with an optional next-hour radar forecast, today and tomorrow tabs and short summaries.">
+<meta name="claude:search" content="A one-screen hourly weather view for a single town showing two things: how much sun there is for home solar panels, and when it will rain. Each hour is a row with a yellow sun bar and a blue rain bar, blended from several forecast models with ensemble rain odds, plus a radar loop with a time slider, today and tomorrow tabs and short summaries.">
 <meta name="apple-mobile-web-app-title" content="Sun &amp; Rain">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -60,8 +60,7 @@ tr.past td{opacity:.45}
 .rbar{display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap}
 #rtime{font:600 15px "Inter Tight",Inter,sans-serif;font-variant-numeric:tabular-nums}#rtime.fc{color:#c2410c}
 #rslider{width:100%;margin-top:12px;accent-color:var(--rain);height:28px}
-#rkey{font:16px Inter,sans-serif;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--ink);flex:1;min-width:200px}
-.fcb{border-color:#c2410c}summary{cursor:pointer;min-height:32px}
+
 @media(max-width:600px){.cards{grid-template-columns:minmax(0,1fr)}.v{width:5.6em;font-size:12px}td{padding:5px 4px}th{padding:6px 4px}.temp,.agree{display:none}#map{height:280px}}
 @media(prefers-reduced-motion:no-preference){.fill{transition:width .4s ease}}
 </style>
@@ -76,16 +75,13 @@ tr.past td{opacity:.45}
     <div class="card rain"><h2>Rain and dog walks</h2><div class="big" id="rainBig">…</div><p id="rainTxt"></p><div class="conf" id="rainConf"></div></div>
   </div>
   <div id="out"></div>
-  <h2 class="sec">Rain radar: last 2 hours and next hour</h2>
+  <h2 class="sec">Rain radar, last 2 hours</h2>
   <div id="map" role="img" aria-label="Rain radar map around Tel Mond"></div>
   <input type="range" id="rslider" min="0" max="0" value="0" aria-label="Radar time">
   <div class="rbar"><span id="rtime">Loading radar…</span></div>
-  <div class="rbar"><button type="button" class="rbtn" id="rplay">Pause</button><button type="button" class="rbtn fcb" id="rfc">Show next hour</button><button type="button" class="rbtn" id="rhome">My area</button><button type="button" class="rbtn" id="rsave">Save this view</button></div>
+  <div class="rbar"><button type="button" class="rbtn" id="rplay">Pause</button><button type="button" class="rbtn" id="rhome">My area</button><button type="button" class="rbtn" id="rsave">Save this view</button></div>
   <p class="foot" id="rnote" style="margin-top:6px">Drag the bar to move through time. Tip: move the map to your street and tap Save this view; it is kept only on this phone.</p>
-  <details id="rkeybox" class="foot"><summary>Forecast key (Rainbow.ai)</summary>
-    <form id="rkeyform" class="rbar"><input id="rkey" type="password" autocomplete="off" placeholder="Paste your Rainbow.ai API key" aria-label="Rainbow.ai API key"><button type="submit" class="rbtn">Save key</button></form>
-    <p id="rkeymsg"></p><p>The key is stored only in this phone's browser and sent only to Rainbow.ai. Leave the box empty and save to remove it. Free plan: about 10,000 tile loads a month, so the forecast loads only when you tap Show next hour.</p></details>
-  <p class="foot">Forecast blends six models from <a href="https://open-meteo.com/">Open-Meteo</a> (DWD ICON, ECMWF IFS, ECMWF AIFS, NOAA GFS, UK Met Office, Météo-France): bars show the middle value. Rain chance is the share of ECMWF's 51 ensemble runs that rain in that hour; "4/6" shows how many models expect rain. Past radar from <a href="https://www.rainviewer.com/">RainViewer</a>, radar forecast from <a href="https://www.rainbow.ai/">Rainbow.ai</a>, map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. Each row covers that hour (09 = 09:00 to 10:00). Solar output estimates your 13.8 kWp system each hour, assuming south-facing panels at 20° and 20% losses; bars show sunlight on flat ground. Your inverter's AC limit may cap the peak. A walk window is an hour with under 30% rain chance and little or no rain. Cut-offs are guesses and easy to change. Refreshes every 30 minutes.</p>
+  <p class="foot">Forecast blends six models from <a href="https://open-meteo.com/">Open-Meteo</a> (DWD ICON, ECMWF IFS, ECMWF AIFS, NOAA GFS, UK Met Office, Météo-France): bars show the middle value. Rain chance is the share of ECMWF's 51 ensemble runs that rain in that hour; "4/6" shows how many models expect rain. Radar from <a href="https://www.rainviewer.com/">RainViewer</a>, map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. Each row covers that hour (09 = 09:00 to 10:00). Solar output estimates your 13.8 kWp system each hour, assuming south-facing panels at 20° and 20% losses; bars show sunlight on flat ground. Your inverter's AC limit may cap the peak. A walk window is an hour with under 30% rain chance and little or no rain. Cut-offs are guesses and easy to change. Refreshes every 30 minutes.</p>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
@@ -215,11 +211,10 @@ $("tabs").addEventListener("click",e=>{const b=e.target.closest("button");if(!b|
   day=+b.dataset.d;try{sessionStorage.setItem("sr-day",day)}catch(x){}render();});
 load();setInterval(load,30*60*1000);
 
-// Radar: past frames from RainViewer, optional forecast frames from Rainbow.ai (key kept on this device only)
-let map=null,tl=[],fi=0,timer=null,playing=true,homeMarker=null,nowIdx=0,fcOn=false,rvTimer=null;
-const HOME_KEY="sr-home", KEY_KEY="sr-rbkey", FC_MIN=60;
+// Radar: past 2 hours from RainViewer
+let map=null,tl=[],fi=0,timer=null,playing=true,homeMarker=null,nowIdx=0;
+const HOME_KEY="sr-home";
 function getHome(){try{const h=JSON.parse(localStorage.getItem(HOME_KEY)||"null");if(h&&isFinite(h.lat)&&isFinite(h.lon)&&isFinite(h.z))return h}catch(e){}return {lat:LAT,lon:LON,z:10}}
-function getKey(){try{return (localStorage.getItem(KEY_KEY)||"").trim()}catch(e){return ""}}
 function placeHome(){const h=getHome();if(!map)return;if(homeMarker)homeMarker.setLatLng([h.lat,h.lon]);else homeMarker=L.circleMarker([h.lat,h.lon],{radius:7,color:"#fff",weight:2,fillColor:"#f5b301",fillOpacity:1}).addTo(map).bindTooltip("Home");homeMarker.bringToFront()}
 const still=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;
 const hm=t=>new Date(t*1000).toLocaleTimeString("en-GB",{timeZone:TZ,hour:"2-digit",minute:"2-digit"});
@@ -240,41 +235,12 @@ async function loadPast(){
     layer:L.tileLayer(j.host+f.path+"/512/{z}/{x}/{y}/2/1_0.png",{opacity:0,tileSize:512,zoomOffset:-1,maxNativeZoom:8,maxZoom:12}).addTo(map)}));
   tl=past.concat(tl);nowIdx=past.length-1;
 }
-// Find Rainbow's latest snapshot. Try its JSON endpoint; if the browser blocks it, probe recent 10-minute slots with a tile image.
-function probe(url){return new Promise(res=>{const i=new Image();i.onload=()=>res(true);i.onerror=()=>res(false);i.src=url})}
-async function rbSnapshot(key,layer){
-  try{const r=await fetch("https://api.rainbow.ai/tiles/v1/snapshot?layer="+layer,{headers:{"Ocp-Apim-Subscription-Key":key}});
-    if(r.status===401||r.status===403)throw new Error("key");if(r.ok){const j=await r.json();if(j.snapshot)return j.snapshot}}
-  catch(e){if(e.message==="key")throw e}
-  const z=6,n=2**z,x=Math.floor((LON+180)/360*n),la=LAT*Math.PI/180,y=Math.floor((1-Math.log(Math.tan(la)+1/Math.cos(la))/Math.PI)/2*n);
-  const base=Math.floor(Date.now()/600000)*600;
-  for(let k=0;k<6;k++){const s=base-k*600;if(await probe("https://api.rainbow.ai/tiles/v1/"+layer+"/"+s+"/0/"+z+"/"+x+"/"+y+"?token="+encodeURIComponent(key)))return s}
-  return null;
-}
-async function loadForecast(){
-  const key=getKey();
-  if(!key){$("rkeybox").open=true;$("rnote").textContent="Add your Rainbow.ai key below to see the forecast.";return}
-  $("rfc").disabled=true;$("rnote").textContent="Loading forecast frames…";
-  try{
-    // Rainbow's radar-based layer has no radar data over Israel (checked 2026-12-09), so use its global model layer.
-    const layer="precip-global",snap=await rbSnapshot(key,layer);
-    if(!snap)throw new Error("no forecast data reached this phone; check the key");
-    clearTl(f=>f.future);
-    const nowS=Date.now()/1000, out=[];
-    for(let ft=600;ft<=14400;ft+=600){const t=snap+ft;if(t<=nowS)continue;if(t>nowS+FC_MIN*60+300)break;
-      out.push({time:t,future:true,layer:L.tileLayer("https://api.rainbow.ai/tiles/v1/"+layer+"/"+snap+"/"+ft+"/{z}/{x}/{y}?token="+encodeURIComponent(key),{opacity:0,maxNativeZoom:9,maxZoom:12}).addTo(map)})}
-    tl=tl.concat(out);fcOn=true;
-    $("rnote").textContent="Rough forecast from Rainbow.ai's global model, based on "+hm(snap)+" data. It has no Israeli radar behind it, so trust the past radar more.";
-    showFrame(nowIdx+1<tl.length?nowIdx+1:nowIdx);startLoop();
-  }catch(err){$("rnote").textContent=err.message==="key"?"Rainbow.ai rejected the key. Check it below.":"Forecast unavailable: "+err.message+"."}
-  finally{$("rfc").disabled=false}
-}
 async function radar(){
   if(!window.L){$("rtime").textContent="Map library did not load.";return}
   try{
     if(!map){
       map=L.map("map",{zoomControl:true,attributionControl:true,maxZoom:12,minZoom:6,scrollWheelZoom:false}).setView([getHome().lat,getHome().lon],getHome().z);
-      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:12,attribution:"© OpenStreetMap · RainViewer · Rainbow.ai"}).addTo(map);
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:12,attribution:"© OpenStreetMap · RainViewer"}).addTo(map);
       placeHome();
     }
     await loadPast();
@@ -286,17 +252,12 @@ async function radar(){
 }
 $("rplay").addEventListener("click",()=>{if(!tl.length)return;playing=!playing;$("rplay").textContent=playing?"Pause":"Play";if(playing)startLoop();else clearInterval(timer)});
 $("rslider").addEventListener("input",e=>{playing=false;clearInterval(timer);$("rplay").textContent="Play";showFrame(+e.target.value)});
-$("rfc").addEventListener("click",loadForecast);
 $("rhome").addEventListener("click",()=>{if(!map)return;const h=getHome();map.setView([h.lat,h.lon],h.z)});
 $("rsave").addEventListener("click",()=>{if(!map)return;const c=map.getCenter();
   try{localStorage.setItem(HOME_KEY,JSON.stringify({lat:+c.lat.toFixed(5),lon:+c.lng.toFixed(5),z:map.getZoom()}));placeHome();$("rnote").textContent="Saved on this phone. My area now brings you back here."}
   catch(e){$("rnote").textContent="This browser would not save it, so My area uses the Tel Mond default."}});
-$("rkeyform").addEventListener("submit",e=>{e.preventDefault();const v=$("rkey").value.trim();
-  try{if(v)localStorage.setItem(KEY_KEY,v);else localStorage.removeItem(KEY_KEY);$("rkey").value="";
-    $("rkeymsg").textContent=v?"Key saved on this phone only.":"Key removed from this phone.";$("rkeybox").open=false;if(v)loadForecast()}
-  catch(x){$("rkeymsg").textContent="This browser would not save the key."}});
-$("rkeymsg").textContent=getKey()?"A key is saved on this phone.":"No key saved yet.";
-radar();setInterval(()=>{radar().then(()=>{if(fcOn)loadForecast()})},10*60*1000);
+radar();setInterval(radar,10*60*1000);
+try{localStorage.removeItem("sr-rbkey")}catch(e){}
 }
 </script>
 </body>
