@@ -69,24 +69,26 @@ tr.past td{opacity:.45}
   <div class="sub" id="sub">Loading the forecast…</div>
   <div class="tabs" id="tabs"></div>
   <div class="cards">
-    <div class="card sun"><h2>Solar panels</h2><div class="big" id="sunBig">…</div><p id="sunTxt"></p></div>
+    <div class="card sun"><h2>Solar panels</h2><div class="big" id="sunBig">…</div><p id="sunTxt"></p><div class="conf">Estimate for 13.8 kWp, assuming south-facing panels at 20° and 20% losses.</div></div>
     <div class="card rain"><h2>Rain and dog walks</h2><div class="big" id="rainBig">…</div><p id="rainTxt"></p><div class="conf" id="rainConf"></div></div>
   </div>
   <div id="out"></div>
   <h2 class="sec">Rain radar, last 2 hours</h2>
   <div id="map" role="img" aria-label="Rain radar map around Tel Mond"></div>
   <div class="rbar"><button type="button" class="rbtn" id="rplay">Pause</button><span id="rtime">Loading radar…</span></div>
-  <p class="foot">Forecast blends six models from <a href="https://open-meteo.com/">Open-Meteo</a> (DWD ICON, ECMWF IFS, ECMWF AIFS, NOAA GFS, UK Met Office, Météo-France): bars show the middle value. Rain chance is the share of ECMWF's 51 ensemble runs that rain in that hour; "4/6" shows how many models expect rain. Radar from <a href="https://www.rainviewer.com/">RainViewer</a>, map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. Each row covers that hour (09 = 09:00 to 10:00). Sun is sunlight on flat ground in W/m²: 350+ counts as strong here, under 150 your panels make little. A walk window is an hour with under 30% rain chance and little or no rain. Cut-offs are guesses and easy to change. Refreshes every 30 minutes.</p>
+  <p class="foot">Forecast blends six models from <a href="https://open-meteo.com/">Open-Meteo</a> (DWD ICON, ECMWF IFS, ECMWF AIFS, NOAA GFS, UK Met Office, Météo-France): bars show the middle value. Rain chance is the share of ECMWF's 51 ensemble runs that rain in that hour; "4/6" shows how many models expect rain. Radar from <a href="https://www.rainviewer.com/">RainViewer</a>, map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. Each row covers that hour (09 = 09:00 to 10:00). Solar output estimates your 13.8 kWp system each hour, assuming south-facing panels at 20° and 20% losses; bars show sunlight on flat ground. Your inverter's AC limit may cap the peak. A walk window is an hour with under 30% rain chance and little or no rain. Cut-offs are guesses and easy to change. Refreshes every 30 minutes.</p>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 {
 const LAT=32.2547, LON=34.9183, TZ="Asia/Jerusalem";
 const SUN_GOOD=350, SUN_LOW=150, RAIN_PROB=30, SCALE=900, WET=0.1;
+// Your system: 23 x 600 W = 13.8 kWp DC. Tilt, direction and losses are guesses.
+const KWP=13.8, TILT=20, AZIMUTH=0, PR=0.8;
 const MODELS=["icon_seamless","ecmwf_ifs025","ecmwf_aifs025_single","gfs_seamless","ukmo_global_deterministic_10km","meteofrance_seamless"];
 const Q="latitude="+LAT+"&longitude="+LON+"&timezone="+encodeURIComponent(TZ)+"&forecast_days=3";
 const U_BASE="https://api.open-meteo.com/v1/forecast?"+Q+"&hourly=temperature_2m,is_day,precipitation_probability&daily=sunrise,sunset";
-const U_MULTI="https://api.open-meteo.com/v1/forecast?"+Q+"&hourly=shortwave_radiation,precipitation&models="+MODELS.join(",");
+const U_MULTI="https://api.open-meteo.com/v1/forecast?"+Q+"&hourly=shortwave_radiation,global_tilted_irradiance,precipitation&tilt="+TILT+"&azimuth="+AZIMUTH+"&models="+MODELS.join(",");
 const U_ENS="https://ensemble-api.open-meteo.com/v1/ensemble?"+Q+"&hourly=precipitation&models=ecmwf_ifs025";
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -117,11 +119,13 @@ function hoursFor(date){
     const MH=multi.hourly, ET=ens&&ens.hourly?ens.hourly.time:null;
     const suns=MODELS.map(m=>MH["shortwave_radiation_"+m]?.[i]);
     const rains=MODELS.map(m=>MH["precipitation_"+m]?.[i]);
+    const gti=median(MODELS.map(m=>MH["global_tilted_irradiance_"+m]?.[i]));
+    const kwh=(gti??0)/1000*KWP*PR;
     const valid=rains.filter(v=>v!=null);
     const ei=ET?ET.indexOf(stamp):-1;
     let prob=ei>=0?ensProb(ei):null;
     if(prob==null)prob=base.hourly.precipitation_probability[i]??0;
-    rows.push({h,sun:median(suns)??0,mm:median(rains)??0,prob,
+    rows.push({h,sun:median(suns)??0,kwh,mm:median(rains)??0,prob,
       agree:valid.filter(v=>v>=WET).length, nmod:valid.length,
       temp:i0>=0?base.hourly.temperature_2m[i0]:null,
       day:base.hourly.is_day[i]||(i0>=0&&base.hourly.is_day[i0])});
@@ -148,12 +152,12 @@ function render(){
   const rows=hoursFor(date);
   const isToday=date===now.date;
   // Sun
-  const kwh=rows.reduce((a,r)=>a+r.sun,0)/1000;
+  const kwh=rows.reduce((a,r)=>a+r.kwh,0);
   const strong=windows(rows,r=>r.sun>=SUN_GOOD), some=windows(rows,r=>r.sun>=SUN_LOW);
   const peak=rows.reduce((a,r)=>r.sun>a.sun?r:a,rows[0]);
-  $("sunBig").textContent=strong.length?"Strongest "+fmtW(strong):some.length?"Weak sun only":"Almost no sun";
+  $("sunBig").textContent="About "+Math.round(kwh)+" kWh "+(day===0?"today":"tomorrow");
   $("sunTxt").textContent=(some.length?"Panels producing "+fmtW(some)+". ":"")+"Peak around "+pad(peak.h)+":00 ("+Math.round(peak.sun)+" W/m²). "+
-    "Day total "+kwh.toFixed(1)+" kWh/m². Sunrise "+t5(D.sunrise[day])+", sunset "+t5(D.sunset[day])+".";
+    (strong.length?"Strongest "+fmtW(strong)+". ":"Weak sun all day. ")+"Sunrise "+t5(D.sunrise[day])+", sunset "+t5(D.sunset[day])+".";
   // Rain
   const wake=rows.filter(r=>r.h>=6&&r.h<=22&&(!isToday||r.h>=now.hour));
   const wet=windows(wake,isWet), dry=windows(wake,r=>!isWet(r));
@@ -170,11 +174,11 @@ function render(){
     $("rainConf").textContent=conf+" Range "+lo.toFixed(1)+"–"+hi.toFixed(1)+" mm across "+dayTotals.length+" models.";}
   // Table
   const show=rows.filter(r=>r.h>=5);
-  $("out").innerHTML='<table><thead><tr><th>Hour</th><th>Sun for panels</th><th>Rain chance</th><th class="temp">°C</th></tr></thead><tbody>'+
+  $("out").innerHTML='<table><thead><tr><th>Hour</th><th>Solar output</th><th>Rain chance</th><th class="temp">°C</th></tr></thead><tbody>'+
    show.map(r=>{
     const cls=[(!r.day&&r.sun<5)?"night":"",isToday&&r.h===now.hour?"now":"",isToday&&r.h<now.hour?"past":""].join(" ");
     const sw=Math.min(100,r.sun/SCALE*100), rw=Math.min(100,r.prob);
-    const sunTxt=r.sun<5?"–":Math.round(r.sun)+" W/m²";
+    const sunTxt=r.sun<5?"–":r.kwh.toFixed(1)+" kWh";
     const mmTxt=r.mm>=0.1?r.mm.toFixed(1)+" mm":"";
     const tag=(r.mm>=0.5||r.prob>=60)?'<span class="tag wet">'+(mmTxt||"rain")+"</span>":
       isWet(r)||r.mm>=0.1?'<span class="tag maybe">'+(mmTxt||"maybe")+"</span>":"";
