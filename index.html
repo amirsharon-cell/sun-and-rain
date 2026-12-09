@@ -256,15 +256,15 @@ async function loadForecast(){
   if(!key){$("rkeybox").open=true;$("rnote").textContent="Add your Rainbow.ai key below to see the forecast.";return}
   $("rfc").disabled=true;$("rnote").textContent="Loading forecast frames…";
   try{
-    let layer="precip",snap=await rbSnapshot(key,layer);
-    if(!snap){layer="precip-global";snap=await rbSnapshot(key,layer)}
+    // Rainbow's radar-based layer has no radar data over Israel (checked 2026-12-09), so use its global model layer.
+    const layer="precip-global",snap=await rbSnapshot(key,layer);
     if(!snap)throw new Error("no forecast data reached this phone; check the key");
     clearTl(f=>f.future);
     const nowS=Date.now()/1000, out=[];
     for(let ft=600;ft<=14400;ft+=600){const t=snap+ft;if(t<=nowS)continue;if(t>nowS+FC_MIN*60+300)break;
       out.push({time:t,future:true,layer:L.tileLayer("https://api.rainbow.ai/tiles/v1/"+layer+"/"+snap+"/"+ft+"/{z}/{x}/{y}?token="+encodeURIComponent(key),{opacity:0,maxNativeZoom:9,maxZoom:12}).addTo(map)})}
     tl=tl.concat(out);fcOn=true;
-    $("rnote").textContent="Forecast from Rainbow.ai"+(layer==="precip-global"?" (global model, no radar nowcast here)":"")+", based on "+hm(snap)+" data. Colours differ slightly from the past radar.";
+    $("rnote").textContent="Rough forecast from Rainbow.ai's global model, based on "+hm(snap)+" data. It has no Israeli radar behind it, so trust the past radar more.";
     showFrame(nowIdx+1<tl.length?nowIdx+1:nowIdx);startLoop();
   }catch(err){$("rnote").textContent=err.message==="key"?"Rainbow.ai rejected the key. Check it below.":"Forecast unavailable: "+err.message+"."}
   finally{$("rfc").disabled=false}
