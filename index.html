@@ -59,6 +59,7 @@ tr.past td{opacity:.45}
 #map{height:340px;border-radius:14px;overflow:hidden;background:var(--line)}
 .rbar{display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap}
 #rtime{font:600 15px "Inter Tight",Inter,sans-serif;font-variant-numeric:tabular-nums}#rtime.fc{color:#c2410c}
+.alert{margin-top:14px;padding:12px 16px;border-radius:12px;background:var(--rain);color:#fff;font:700 clamp(18px,3.5vw,22px)/1.25 "Inter Tight",Inter,sans-serif}
 #rslider{width:100%;margin-top:12px;accent-color:var(--rain);height:28px}
 
 @media(max-width:600px){.cards{grid-template-columns:minmax(0,1fr)}.v{width:5.6em;font-size:12px}td{padding:5px 4px}th{padding:6px 4px}.temp,.agree{display:none}#map{height:280px}}
@@ -69,6 +70,7 @@ tr.past td{opacity:.45}
 <div class="wrap">
   <h1 id="title">Tel Mond: sun and rain</h1>
   <div class="sub" id="sub">Loading the forecast…</div>
+  <div id="alert" class="alert" role="status" hidden></div>
   <div class="tabs" id="tabs"></div>
   <div class="cards">
     <div class="card sun"><h2>Solar panels</h2><div class="big" id="sunBig">…</div><p id="sunTxt"></p><div class="conf">Estimate for 13.8 kWp, assuming south-facing panels at 20° and 20% losses.</div></div>
@@ -221,10 +223,12 @@ $("tabs").addEventListener("click",e=>{const b=e.target.closest("button");if(!b|
 load();setInterval(load,30*60*1000);
 
 // Radar: past 2 hours from RainViewer
-// "Right now" check: read the latest radar frames around home and say if rain is here, near, and coming closer.
+// "Right now" check: track how the rain field moved between radar frames, then slide the latest frame forward
+// along that motion to estimate when rain reaches home or leaves it. Simple extrapolation: rough, best within ~1 hour.
 let lastRV=null;
-const KM_PX=40075.016*Math.cos(LAT*Math.PI/180)/(512*2**7); // km per pixel of a 512px zoom-7 radar tile
-async function rainAround(host,path,lat,lon,rKm){
+const KM_PX=40075.016*Math.cos(LAT*Math.PI/180)/(512*2**7); // km per pixel of a 512px zoom-7 radar tile (~0.52 km)
+const CELL=2; // pixels per grid cell (~1 km)
+async function maskAround(host,path,lat,lon,rKm){
   const z=7,W=512*2**z,la=lat*Math.PI/180;
   const gx=(lon+180)/360*W, gy=(1-Math.log(Math.tan(la)+1/Math.cos(la))/Math.PI)/2*W, R=Math.ceil(rKm/KM_PX);
   const x0=Math.floor((gx-R)/512),x1=Math.floor((gx+R)/512),y0=Math.floor((gy-R)/512),y1=Math.floor((gy+R)/512);
@@ -232,33 +236,48 @@ async function rainAround(host,path,lat,lon,rKm){
   for(let tx=x0;tx<=x1;tx++)for(let ty=y0;ty<=y1;ty++){
     const r=await fetch(host+path+"/512/"+z+"/"+tx+"/"+ty+"/2/1_0.png");if(!r.ok)throw new Error("radar tile "+r.status);
     g.drawImage(await createImageBitmap(await r.blob()),(tx-x0)*512,(ty-y0)*512);}
-  const cx=gx-x0*512, cy=gy-y0*512, d=g.getImageData(Math.floor(cx-R),Math.floor(cy-R),2*R+1,2*R+1).data;
-  let best=null,n=0;
-  for(let yy=0;yy<=2*R;yy++)for(let xx=0;xx<=2*R;xx++){
-    if(d[(yy*(2*R+1)+xx)*4+3]<40)continue;
-    const dx=xx-R,dy=yy-R,dist=Math.hypot(dx,dy)*KM_PX;if(dist>rKm)continue;n++;
-    if(!best||dist<best.dist)best={dist,dx,dy};}
-  return {n,best};
+  const px=Math.round(gx-x0*512)-R, py=Math.round(gy-y0*512)-R, S=2*R+1, d=g.getImageData(px,py,S,S).data;
+  const N=Math.floor(S/CELL), m=new Uint8Array(N*N);
+  for(let yy=0;yy<N*CELL;yy++)for(let xx=0;xx<N*CELL;xx++)if(d[(yy*S+xx)*4+3]>=40)m[Math.floor(yy/CELL)*N+Math.floor(xx/CELL)]=1;
+  return {m,N,c:(N-1)/2,km:KM_PX*CELL};
 }
+function bestShift(a,b,N,S){ // shift (cells) that best maps earlier frame a onto later frame b
+  let best={n:0,dx:0,dy:0},tot=0;for(let i=0;i<a.length;i++)tot+=a[i];
+  if(tot<15)return null;
+  for(let dy=-S;dy<=S;dy++)for(let dx=-S;dx<=S;dx++){let n=0;
+    for(let y=Math.max(0,-dy);y<Math.min(N,N-dy);y++){const ro=y*N,rb=(y+dy)*N;for(let x=Math.max(0,-dx);x<Math.min(N,N-dx);x++)if(a[ro+x]&&b[rb+x+dx])n++}
+    if(n>best.n||(n===best.n&&Math.hypot(dx,dy)<Math.hypot(best.dx,best.dy)))best={n,dx,dy}}
+  return best.n/tot>=0.25?best:null;
+}
+const near=(f,x,y,r)=>{for(let yy=Math.round(y)-r;yy<=Math.round(y)+r;yy++)for(let xx=Math.round(x)-r;xx<=Math.round(x)+r;xx++){if(xx<0||yy<0||xx>=f.N||yy>=f.N)return null;if(f.m[yy*f.N+xx])return true}return false};
 const compass=(dx,dy)=>["north","north-east","east","south-east","south","south-west","west","north-west"][Math.round(((Math.atan2(dx,-dy)*180/Math.PI)+360)%360/45)%8];
+const r5=t=>Math.round(t/300)*300;
 async function nowCheck(){
-  if(!lastRV||!lastRV.radar||!lastRV.radar.past||lastRV.radar.past.length<2)return;
-  const P=lastRV.radar.past, cur=P[P.length-1], old=P[Math.max(0,P.length-4)], h=getHome();
+  if(!lastRV||!lastRV.radar||!lastRV.radar.past||lastRV.radar.past.length<3)return;
+  const P=lastRV.radar.past, cur=P[P.length-1], old=P[Math.max(0,P.length-3)], h=getHome();
   try{
-    const a=await rainAround(lastRV.host,cur.path,h.lat,h.lon,30), b=await rainAround(lastRV.host,old.path,h.lat,h.lon,30);
-    const mins=Math.round((cur.time-old.time)/60), at=hm(cur.time);
+    const RK=45, b=await maskAround(lastRV.host,cur.path,h.lat,h.lon,RK), a=await maskAround(lastRV.host,old.path,h.lat,h.lon,RK);
+    const mins=(cur.time-old.time)/60, at=hm(cur.time), N=b.N, c=b.c;
+    // nearest rain now
+    let nd=null;for(let y=0;y<N;y++)for(let x=0;x<N;x++)if(b.m[y*N+x]){const d=Math.hypot(x-c,y-c)*b.km;if(!nd||d<nd.d)nd={d,dx:x-c,dy:y-c}}
+    const rainingNow=nd&&nd.d<=1.5;
+    const sh=bestShift(a.m,b.m,N,Math.ceil(30/b.km*mins/20)); // allow up to ~90 km/h
     let big,txt;
-    if(a.best&&a.best.dist<=1.5){big="Raining at home";txt="The radar at "+at+" shows rain over your home."+(b.best&&b.best.dist<=1.5?" It was raining "+mins+" minutes earlier too.":" It arrived in the last "+mins+" minutes.")+" Drag the radar slider to see how big the shower is and which way it moves.";}
-    else if(!a.best){big="Dry, no rain within 30 km";txt="Radar at "+at+". Good time for a walk.";}
+    if(!nd){big="No rain within 45 km";txt="Radar at "+at+". Dry for at least the next hour or so.";}
+    else if(!sh){big=rainingNow?"Raining at home now":"Dry now";txt="Nearest rain about "+nd.d.toFixed(0)+" km to the "+compass(nd.dx,nd.dy)+". The showers are too scattered or changing too fast to time them. Radar at "+at+".";}
     else{
-      const km=a.best.dist, dir=compass(a.best.dx,a.best.dy), was=b.best?b.best.dist:null;
-      const speed=was!=null?(was-km)/mins:0;
-      if(speed>0.1){const eta=Math.max(1,Math.round((km-1)/speed));
-        big=eta<=15?"Dry now, rain close and coming":"Dry now, rain about "+eta+" min away";
-        txt="Nearest rain is about "+km.toFixed(0)+" km to the "+dir+" and has come closer over the last "+mins+" minutes, so roughly "+eta+" minutes away if it keeps moving the same way. Radar at "+at+".";}
-      else{big="Dry now, rain not getting closer";txt="Nearest rain is about "+km.toFixed(0)+" km to the "+dir+(was!=null?", and it was "+was.toFixed(0)+" km away "+mins+" minutes ago":"")+". Good window for a short walk. Radar at "+at+".";}
+      const vx=sh.dx/mins, vy=sh.dy/mins, kmh=Math.hypot(vx,vy)*b.km*60;
+      let hit=null,inside=true;
+      for(let t=5;t<=90;t+=5){const s=near(b,c-vx*t,c-vy*t,1);if(s===null){inside=false;break}
+        if(!rainingNow&&s){hit=t;break}
+        if(rainingNow&&!s&&near(b,c-vx*(t+5),c-vy*(t+5),1)===false){hit=t;break}}
+      const when=hit!=null?hm(r5(cur.time+hit*60)):null;
+      const from=kmh<3?"":" Rain is moving from the "+compass(-vx,-vy)+" at about "+Math.round(kmh)+" km/h.";
+      if(rainingNow){big=when?"Rain stops around "+when:"Rain continues for now";txt=(when?"Expected to stop about "+hit+" min after the "+at+" radar.":"No break in sight"+(inside?" in the next 90 minutes.":" within the radar range I check."))+from;}
+      else{big=when?"Rain starts around "+when:"No rain expected in the next "+(inside?"90 minutes":"hour or so");txt="Nearest rain about "+nd.d.toFixed(0)+" km to the "+compass(nd.dx,nd.dy)+"."+from+" Radar at "+at+".";}
     }
-    $("nowBig").textContent=big;$("nowTxt").textContent=txt+" This is a rough guide from radar movement, not a forecast.";
+    $("nowBig").textContent=big;$("nowTxt").textContent=txt+" Estimated by sliding the latest radar along the rain's recent movement; showers can grow or fade, so treat times as rough.";
+    $("alert").textContent=big;$("alert").hidden=false;
   }catch(err){$("nowBig").textContent="Radar check unavailable";$("nowTxt").textContent=err.message}
 }
 let map=null,tl=[],fi=0,timer=null,playing=true,homeMarker=null,nowIdx=0;
