@@ -75,7 +75,8 @@ tr.past td{opacity:.45}
   <div id="out"></div>
   <h2 class="sec">Rain radar, last 2 hours</h2>
   <div id="map" role="img" aria-label="Rain radar map around Tel Mond"></div>
-  <div class="rbar"><button type="button" class="rbtn" id="rplay">Pause</button><span id="rtime">Loading radar…</span></div>
+  <div class="rbar"><button type="button" class="rbtn" id="rplay">Pause</button><button type="button" class="rbtn" id="rhome">My area</button><button type="button" class="rbtn" id="rsave">Save this view</button><span id="rtime">Loading radar…</span></div>
+  <p class="foot" id="rnote" style="margin-top:6px">Tip: move the map to your street and tap Save this view. It is kept only on this phone, and My area brings you back to it.</p>
   <p class="foot">Forecast blends six models from <a href="https://open-meteo.com/">Open-Meteo</a> (DWD ICON, ECMWF IFS, ECMWF AIFS, NOAA GFS, UK Met Office, Météo-France): bars show the middle value. Rain chance is the share of ECMWF's 51 ensemble runs that rain in that hour; "4/6" shows how many models expect rain. Radar from <a href="https://www.rainviewer.com/">RainViewer</a>, map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. Each row covers that hour (09 = 09:00 to 10:00). Solar output estimates your 13.8 kWp system each hour, assuming south-facing panels at 20° and 20% losses; bars show sunlight on flat ground. Your inverter's AC limit may cap the peak. A walk window is an hour with under 30% rain chance and little or no rain. Cut-offs are guesses and easy to change. Refreshes every 30 minutes.</p>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -207,7 +208,10 @@ $("tabs").addEventListener("click",e=>{const b=e.target.closest("button");if(!b|
 load();setInterval(load,30*60*1000);
 
 // Radar
-let map=null,layers=[],frames=[],fi=0,timer=null,playing=true;
+let map=null,layers=[],frames=[],fi=0,timer=null,playing=true,homeMarker=null;
+const HOME_KEY="sr-home";
+function getHome(){try{const h=JSON.parse(localStorage.getItem(HOME_KEY)||"null");if(h&&isFinite(h.lat)&&isFinite(h.lon)&&isFinite(h.z))return h}catch(e){}return {lat:LAT,lon:LON,z:10}}
+function placeHome(){const h=getHome();if(!map)return;if(homeMarker)homeMarker.setLatLng([h.lat,h.lon]);else homeMarker=L.circleMarker([h.lat,h.lon],{radius:7,color:"#fff",weight:2,fillColor:"#f5b301",fillOpacity:1}).addTo(map).bindTooltip("Home");}
 const still=window.matchMedia&&matchMedia("(prefers-reduced-motion: reduce)").matches;
 function showFrame(k){
   layers.forEach((l,j)=>l.setOpacity(j===k?0.75:0));
@@ -218,9 +222,9 @@ async function radar(){
   if(!window.L){$("rtime").textContent="Map library did not load.";return}
   try{
     if(!map){
-      map=L.map("map",{zoomControl:true,attributionControl:true,maxZoom:12,minZoom:6,scrollWheelZoom:false}).setView([LAT,LON],10);
+      map=L.map("map",{zoomControl:true,attributionControl:true,maxZoom:12,minZoom:6,scrollWheelZoom:false}).setView([getHome().lat,getHome().lon],getHome().z);
       L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:12,attribution:"© OpenStreetMap · RainViewer"}).addTo(map);
-      L.circleMarker([LAT,LON],{radius:6,color:"#fff",weight:2,fillColor:"#f5b301",fillOpacity:1}).addTo(map).bindTooltip("Tel Mond");
+      placeHome();
     }
     const j=await getJSON("https://api.rainviewer.com/public/weather-maps.json");
     layers.forEach(l=>map.removeLayer(l));
@@ -239,6 +243,10 @@ $("rplay").addEventListener("click",()=>{
   if(playing)timer=setInterval(()=>{fi=(fi+1)%frames.length;showFrame(fi)},700);
   else{fi=frames.length-1;showFrame(fi)}
 });
+$("rhome").addEventListener("click",()=>{if(!map)return;const h=getHome();map.setView([h.lat,h.lon],h.z)});
+$("rsave").addEventListener("click",()=>{if(!map)return;const c=map.getCenter();
+  try{localStorage.setItem(HOME_KEY,JSON.stringify({lat:+c.lat.toFixed(5),lon:+c.lng.toFixed(5),z:map.getZoom()}));placeHome();$("rnote").textContent="Saved on this phone. My area now brings you back here."}
+  catch(e){$("rnote").textContent="This browser would not save it, so My area uses the Tel Mond default."}});
 radar();setInterval(radar,10*60*1000);
 }
 </script>
