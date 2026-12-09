@@ -218,14 +218,14 @@ async function radar(){
   if(!window.L){$("rtime").textContent="Map library did not load.";return}
   try{
     if(!map){
-      map=L.map("map",{zoomControl:true,attributionControl:true,maxZoom:7,minZoom:5,scrollWheelZoom:false}).setView([LAT,LON],7);
-      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:7,attribution:"© OpenStreetMap · RainViewer"}).addTo(map);
+      map=L.map("map",{zoomControl:true,attributionControl:true,maxZoom:12,minZoom:6,scrollWheelZoom:false}).setView([LAT,LON],10);
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:12,attribution:"© OpenStreetMap · RainViewer"}).addTo(map);
       L.circleMarker([LAT,LON],{radius:6,color:"#fff",weight:2,fillColor:"#f5b301",fillOpacity:1}).addTo(map).bindTooltip("Tel Mond");
     }
     const j=await getJSON("https://api.rainviewer.com/public/weather-maps.json");
     layers.forEach(l=>map.removeLayer(l));
     frames=(j.radar&&j.radar.past)||[];
-    layers=frames.map(f=>L.tileLayer(j.host+f.path+"/256/{z}/{x}/{y}/2/1_0.png",{opacity:0,maxNativeZoom:7,maxZoom:7}).addTo(map));
+    layers=frames.map(f=>L.tileLayer(j.host+f.path+"/512/{z}/{x}/{y}/2/1_0.png",{opacity:0,tileSize:512,zoomOffset:-1,maxNativeZoom:8,maxZoom:12}).addTo(map));
     if(!frames.length){$("rtime").textContent="No radar frames right now.";return}
     fi=frames.length-1;showFrame(fi);
     clearInterval(timer);
