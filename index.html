@@ -104,7 +104,9 @@ function calLog(){let l={};try{l=JSON.parse(localStorage.getItem(CAL_KEY)||"{}")
 function calSave(l){try{const own={};for(const d in l)if(!CAL_SEED[d]||l[d].act!==CAL_SEED[d].act||l[d].est!==CAL_SEED[d].est)own[d]=l[d];localStorage.setItem(CAL_KEY,JSON.stringify(own));return true}catch(e){return false}}
 function calFactor(){const l=calLog(),days=Object.keys(l).filter(d=>l[d].act>0&&l[d].est>0).sort().slice(-14);
   const a=days.reduce((s,d)=>s+l[d].act,0),e=days.reduce((s,d)=>s+l[d].est,0);
-  return {f:e>0?Math.min(1.6,Math.max(0.6,a/e)):1,n:days.length};}
+  // With only a few days, part of the gap is cloud-forecast error, not the system, so lean toward 1 until more readings arrive.
+  const raw=e>0?a/e:1, n=days.length, f=1+(raw-1)*n/(n+2);
+  return {f:Math.min(1.6,Math.max(0.6,f)),n};}
 let CAL=calFactor();
 const MODELS=["icon_seamless","ecmwf_ifs025","ecmwf_aifs025_single","gfs_seamless","ukmo_global_deterministic_10km","meteofrance_seamless"];
 const Q="latitude="+LAT+"&longitude="+LON+"&timezone="+encodeURIComponent(TZ)+"&forecast_days=3";
@@ -177,12 +179,13 @@ function render(){
   const isToday=date===now.date;
   // Sun
   const kwh=rows.reduce((a,r)=>a+r.kwh,0), rawDay=rows.reduce((a,r)=>a+r.raw,0);
+  const logged=calLog()[date], act=logged&&logged.act>0?logged.act:null;
   if(isToday){const l=calLog();if(!(l[date]&&l[date].act>0)){l[date]={est:+rawDay.toFixed(1)};calSave(l)}}
-  $("calForm").hidden=!isToday;
-  $("calTxt").textContent="For your 13.8 kWp system, calibrated on "+CAL.n+" day"+(CAL.n===1?"":"s")+" of your real readings (×"+CAL.f.toFixed(2)+"). Enter today's inverter total in the evening to keep it accurate.";
+  $("calForm").hidden=!isToday||act!=null;
+  $("calTxt").textContent="For your 13.8 kWp system, calibrated on "+CAL.n+" day"+(CAL.n===1?"":"s")+" of your real readings (×"+CAL.f.toFixed(2)+"). "+(act!=null?"The page estimated "+Math.round(kwh)+" kWh for this day.":"Enter today's inverter total in the evening to keep it accurate.");
   const strong=windows(rows,r=>r.sun>=SUN_GOOD), some=windows(rows,r=>r.sun>=SUN_LOW);
   const peak=rows.reduce((a,r)=>r.sun>a.sun?r:a,rows[0]);
-  $("sunBig").textContent="About "+Math.round(kwh)+" kWh "+(day===0?"today":"tomorrow");
+  $("sunBig").textContent=act!=null?act+" kWh "+(day===0?"today":"tomorrow")+" (your reading)":"About "+Math.round(kwh)+" kWh "+(day===0?"today":"tomorrow");
   $("sunTxt").textContent=(some.length?"Panels producing "+fmtW(some)+". ":"")+"Peak around "+pad(peak.h)+":00 ("+Math.round(peak.sun)+" W/m²). "+
     (strong.length?"Strongest "+fmtW(strong)+". ":"Weak sun all day. ")+"Sunrise "+t5(D.sunrise[day])+", sunset "+t5(D.sunset[day])+".";
   // Rain
