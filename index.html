@@ -61,6 +61,7 @@ tr.past td{opacity:.45}
 .rbar{display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap}
 #rtime{font:600 15px "Inter Tight",Inter,sans-serif;font-variant-numeric:tabular-nums}#rtime.fc{color:#c2410c}
 .alert{margin-top:14px;padding:12px 16px;border-radius:12px;background:var(--rain);color:#fff;font:700 clamp(18px,3.5vw,22px)/1.25 "Inter Tight",Inter,sans-serif}
+.calf{display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap;font-size:14px}.calf input{font:16px Inter,sans-serif;width:6.5em;min-height:44px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--ink)}
 #rslider{width:100%;margin-top:12px;accent-color:var(--rain);height:28px}
 
 @media(max-width:600px){.cards{grid-template-columns:minmax(0,1fr)}.v{width:5.6em;font-size:12px}td{padding:5px 4px}th{padding:6px 4px}.temp,.agree{display:none}#map{height:280px}}
@@ -74,7 +75,8 @@ tr.past td{opacity:.45}
   <div id="alert" class="alert" role="status" hidden></div>
   <div class="tabs" id="tabs"></div>
   <div class="cards">
-    <div class="card sun"><h2>Solar panels</h2><div class="big" id="sunBig">…</div><p id="sunTxt"></p><div class="conf">Estimate for 13.8 kWp, assuming south-facing panels at 20° and 20% losses.</div></div>
+    <div class="card sun"><h2>Solar panels</h2><div class="big" id="sunBig">…</div><p id="sunTxt"></p><div class="conf" id="calTxt"></div>
+      <form id="calForm" class="calf"><label for="calIn">Actual today</label><input id="calIn" type="number" inputmode="decimal" min="0" max="150" step="0.1" placeholder="kWh"><button type="submit" class="rbtn">Save</button></form></div>
     <div class="card rain"><h2>Rain and dog walks</h2><div class="big" id="rainBig">…</div><p id="rainTxt"></p><div class="conf" id="rainConf"></div></div>
   </div>
   <div id="out"></div>
@@ -86,7 +88,7 @@ tr.past td{opacity:.45}
   <div class="rbar"><span id="rtime">Loading radar…</span></div>
   <div class="rbar"><button type="button" class="rbtn" id="rplay">Pause</button><button type="button" class="rbtn" id="rhome">My area</button><button type="button" class="rbtn" id="rsave">Save this view</button></div>
   <p class="foot" id="rnote" style="margin-top:6px">Drag the bar to move through time. Tip: move the map to your street and tap Save this view; it is kept only on this phone.</p>
-  <p class="foot">Forecast blends six models from <a href="https://open-meteo.com/">Open-Meteo</a> (DWD ICON, ECMWF IFS, ECMWF AIFS, NOAA GFS, UK Met Office, Météo-France): bars show the middle value. Rain chance is the share of ECMWF's 51 ensemble runs that rain in that hour; "4/6" shows how many models expect rain. Radar from <a href="https://www.rainviewer.com/">RainViewer</a>, map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. Each row covers that hour (09 = 09:00 to 10:00). Solar output estimates your 13.8 kWp system each hour, assuming south-facing panels at 20° and 20% losses; bars show sunlight on flat ground. Your inverter's AC limit may cap the peak. A walk window is an hour with under 30% rain chance and little or no rain. Cut-offs are guesses and easy to change. Refreshes every 30 minutes.</p>
+  <p class="foot">Forecast blends six models from <a href="https://open-meteo.com/">Open-Meteo</a> (DWD ICON, ECMWF IFS, ECMWF AIFS, NOAA GFS, UK Met Office, Météo-France): bars show the middle value. Rain chance is the share of ECMWF's 51 ensemble runs that rain in that hour; "4/6" shows how many models expect rain. Radar from <a href="https://www.rainviewer.com/">RainViewer</a>, map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. Each row covers that hour (09 = 09:00 to 10:00). Solar output estimates your 13.8 kWp system each hour (south-facing at 20° assumed), scaled to match the daily totals you enter; bars show sunlight on flat ground. Your inverter's AC limit may cap the peak. A walk window is an hour with under 30% rain chance and little or no rain. Cut-offs are guesses and easy to change. Refreshes every 30 minutes.</p>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
@@ -95,6 +97,15 @@ const LAT=32.2547, LON=34.9183, TZ="Asia/Jerusalem";
 const SUN_GOOD=350, SUN_LOW=150, RAIN_PROB=30, SCALE=900, WET=0.1;
 // Your system: 23 x 600 W = 13.8 kWp DC. Tilt, direction and losses are guesses.
 const KWP=13.8, TILT=20, AZIMUTH=0, PR=0.8;
+// Calibration: actual inverter totals vs this page's raw estimate. Seeded with Amir's first two days;
+// readings saved on the phone are added and the last 14 days set the factor.
+const CAL_SEED={"2026-12-09":{est:27,act:34},"2026-12-10":{est:40,act:43.5}}, CAL_KEY="sr-cal";
+function calLog(){let l={};try{l=JSON.parse(localStorage.getItem(CAL_KEY)||"{}")||{}}catch(e){}return Object.assign({},CAL_SEED,l)}
+function calSave(l){try{const own={};for(const d in l)if(!CAL_SEED[d]||l[d].act!==CAL_SEED[d].act||l[d].est!==CAL_SEED[d].est)own[d]=l[d];localStorage.setItem(CAL_KEY,JSON.stringify(own));return true}catch(e){return false}}
+function calFactor(){const l=calLog(),days=Object.keys(l).filter(d=>l[d].act>0&&l[d].est>0).sort().slice(-14);
+  const a=days.reduce((s,d)=>s+l[d].act,0),e=days.reduce((s,d)=>s+l[d].est,0);
+  return {f:e>0?Math.min(1.6,Math.max(0.6,a/e)):1,n:days.length};}
+let CAL=calFactor();
 const MODELS=["icon_seamless","ecmwf_ifs025","ecmwf_aifs025_single","gfs_seamless","ukmo_global_deterministic_10km","meteofrance_seamless"];
 const Q="latitude="+LAT+"&longitude="+LON+"&timezone="+encodeURIComponent(TZ)+"&forecast_days=3";
 const U_BASE="https://api.open-meteo.com/v1/forecast?"+Q+"&hourly=temperature_2m,is_day,precipitation_probability&daily=sunrise,sunset";
@@ -131,12 +142,12 @@ function hoursFor(date){
     const rains=MODELS.map(m=>MH["precipitation_"+m]?.[i]);
     const shw=median(MODELS.map(m=>{const p=MH["precipitation_"+m]?.[i],sh=MH["showers_"+m]?.[i];return p!=null&&sh!=null&&p>=WET?Math.min(1,sh/p):null}));
     const gti=median(MODELS.map(m=>MH["global_tilted_irradiance_"+m]?.[i]));
-    const kwh=(gti??0)/1000*KWP*PR;
+    const raw=(gti??0)/1000*KWP*PR, kwh=raw*CAL.f;
     const valid=rains.filter(v=>v!=null);
     const ei=ET?ET.indexOf(stamp):-1;
     let prob=ei>=0?ensProb(ei):null;
     if(prob==null)prob=base.hourly.precipitation_probability[i]??0;
-    rows.push({h,sun:median(suns)??0,kwh,mm:median(rains)??0,prob,shw,
+    rows.push({h,sun:median(suns)??0,kwh,raw,mm:median(rains)??0,prob,shw,
       agree:valid.filter(v=>v>=WET).length, nmod:valid.length,
       temp:i0>=0?base.hourly.temperature_2m[i0]:null,
       day:base.hourly.is_day[i]||(i0>=0&&base.hourly.is_day[i0])});
@@ -165,7 +176,10 @@ function render(){
   const rows=hoursFor(date);
   const isToday=date===now.date;
   // Sun
-  const kwh=rows.reduce((a,r)=>a+r.kwh,0);
+  const kwh=rows.reduce((a,r)=>a+r.kwh,0), rawDay=rows.reduce((a,r)=>a+r.raw,0);
+  if(isToday){const l=calLog();if(!(l[date]&&l[date].act>0)){l[date]={est:+rawDay.toFixed(1)};calSave(l)}}
+  $("calForm").hidden=!isToday;
+  $("calTxt").textContent="For your 13.8 kWp system, calibrated on "+CAL.n+" day"+(CAL.n===1?"":"s")+" of your real readings (×"+CAL.f.toFixed(2)+"). Enter today's inverter total in the evening to keep it accurate.";
   const strong=windows(rows,r=>r.sun>=SUN_GOOD), some=windows(rows,r=>r.sun>=SUN_LOW);
   const peak=rows.reduce((a,r)=>r.sun>a.sun?r:a,rows[0]);
   $("sunBig").textContent="About "+Math.round(kwh)+" kWh "+(day===0?"today":"tomorrow");
@@ -219,6 +233,10 @@ async function load(){
     $("sub").textContent="Forecast not loaded";
   }
 }
+$("calForm").addEventListener("submit",e=>{e.preventDefault();const v=parseFloat($("calIn").value);if(!(v>0)||!base)return;
+  const d=nowLocal().date,l=calLog();const est=l[d]&&l[d].est;if(!est){$("calTxt").textContent="Today's estimate isn't ready yet; try again in a moment.";return}
+  l[d]={est,act:+v.toFixed(1)};const ok=calSave(l);CAL=calFactor();$("calIn").value="";render();
+  if(!ok)$("calTxt").textContent="This browser would not save the reading.";});
 $("tabs").addEventListener("click",e=>{const b=e.target.closest("button");if(!b||!base)return;
   day=+b.dataset.d;try{sessionStorage.setItem("sr-day",day)}catch(x){}render();});
 load();setInterval(load,30*60*1000);
