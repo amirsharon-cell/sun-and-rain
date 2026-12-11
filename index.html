@@ -88,7 +88,7 @@ tr.past td{opacity:.45}
   <div class="rbar"><span id="rtime">Loading radar…</span></div>
   <div class="rbar"><button type="button" class="rbtn" id="rplay">Pause</button><button type="button" class="rbtn" id="rhome">My area</button><button type="button" class="rbtn" id="rsave">Save this view</button></div>
   <p class="foot" id="rnote" style="margin-top:6px">Drag the bar to move through time. Tip: move the map to your street and tap Save this view; it is kept only on this phone.</p>
-  <p class="foot">Forecast blends six models from <a href="https://open-meteo.com/">Open-Meteo</a> (DWD ICON, ECMWF IFS, ECMWF AIFS, NOAA GFS, UK Met Office, Météo-France): bars show the middle value. Rain chance is the share of ECMWF's 51 ensemble runs that rain in that hour; "4/6" shows how many models expect rain. Radar from <a href="https://www.rainviewer.com/">RainViewer</a>, map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. Each row covers that hour (09 = 09:00 to 10:00). Solar output estimates your 13.8 kWp system each hour (south-facing at 20° assumed), scaled to match the daily totals you enter; bars show sunlight on flat ground. Your inverter's AC limit may cap the peak. A walk window is an hour with under 30% rain chance and little or no rain. Cut-offs are guesses and easy to change. Refreshes every 30 minutes.</p>
+  <p class="foot">Forecast blends six models from <a href="https://open-meteo.com/">Open-Meteo</a> (DWD ICON, ECMWF IFS, ECMWF AIFS, NOAA GFS, UK Met Office, Météo-France): bars show the middle value. Rain chance is the share of ECMWF's 51 ensemble runs that rain in that hour; "4/6" shows how many models expect rain. Radar from <a href="https://www.rainviewer.com/">RainViewer</a>, map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. Each row covers that hour (09 = 09:00 to 10:00). Solar output estimates your 13.8 kWp system each hour (fitted to your SolarEdge history), fine-tuned by the daily totals you enter; bars show sunlight on flat ground. Your inverter's AC limit may cap the peak. A walk window is an hour with under 30% rain chance and little or no rain. Cut-offs are guesses and easy to change. Refreshes every 30 minutes.</p>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
@@ -96,10 +96,12 @@ tr.past td{opacity:.45}
 const LAT=32.2547, LON=34.9183, TZ="Asia/Jerusalem";
 const SUN_GOOD=350, SUN_LOW=150, RAIN_PROB=30, SCALE=900, WET=0.1;
 // Your system: 23 x 600 W = 13.8 kWp DC. Tilt, direction and losses are guesses.
-const KWP=13.8, AC_KW=12.5, TILT=20, AZIMUTH=0, PR=0.8; // inverter caps output at 12.5 kW AC
+// Fitted 2026-12-11 to Amir's SolarEdge hourly output (7-11 Dec): a flat or east-west layout matches best,
+// so output ~= flat-ground sunlight x 13.8 kWp x 1.12. Inverter caps output at 12.5 kW AC.
+const KWP=13.8, AC_KW=12.5, PR=1.12;
 // Calibration: actual inverter totals vs this page's raw estimate. Seeded with Amir's first two days;
 // readings saved on the phone are added and the last 14 days set the factor.
-const CAL_SEED={"2026-12-09":{est:27,act:34},"2026-12-10":{est:40,act:43.5},"2026-12-11":{est:51.9,act:50.2}}, CAL_KEY="sr-cal";
+const CAL_SEED={"2026-12-07":{est:37.1,act:39.1},"2026-12-08":{est:45.2,act:50.3},"2026-12-09":{est:31.2,act:34.1},"2026-12-10":{est:43.4,act:43.6},"2026-12-11":{est:53.2,act:50.3}}, CAL_KEY="sr-cal2";
 function calLog(){let l={};try{l=JSON.parse(localStorage.getItem(CAL_KEY)||"{}")||{}}catch(e){}return Object.assign({},CAL_SEED,l)}
 function calSave(l){try{const own={};for(const d in l)if(!CAL_SEED[d]||l[d].act!==CAL_SEED[d].act||l[d].est!==CAL_SEED[d].est)own[d]=l[d];localStorage.setItem(CAL_KEY,JSON.stringify(own));return true}catch(e){return false}}
 function calFactor(){const l=calLog(),days=Object.keys(l).filter(d=>l[d].act>0&&l[d].est>0).sort().slice(-14);
@@ -111,7 +113,7 @@ let CAL=calFactor();
 const MODELS=["icon_seamless","ecmwf_ifs025","ecmwf_aifs025_single","gfs_seamless","ukmo_global_deterministic_10km","meteofrance_seamless"];
 const Q="latitude="+LAT+"&longitude="+LON+"&timezone="+encodeURIComponent(TZ)+"&forecast_days=3";
 const U_BASE="https://api.open-meteo.com/v1/forecast?"+Q+"&hourly=temperature_2m,is_day,precipitation_probability&daily=sunrise,sunset";
-const U_MULTI="https://api.open-meteo.com/v1/forecast?"+Q+"&hourly=shortwave_radiation,global_tilted_irradiance,precipitation,showers&tilt="+TILT+"&azimuth="+AZIMUTH+"&models="+MODELS.join(",");
+const U_MULTI="https://api.open-meteo.com/v1/forecast?"+Q+"&hourly=shortwave_radiation,precipitation,showers&models="+MODELS.join(",");
 const U_ENS="https://ensemble-api.open-meteo.com/v1/ensemble?"+Q+"&hourly=precipitation&models=ecmwf_ifs025";
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -143,8 +145,7 @@ function hoursFor(date){
     const suns=MODELS.map(m=>MH["shortwave_radiation_"+m]?.[i]);
     const rains=MODELS.map(m=>MH["precipitation_"+m]?.[i]);
     const shw=median(MODELS.map(m=>{const p=MH["precipitation_"+m]?.[i],sh=MH["showers_"+m]?.[i];return p!=null&&sh!=null&&p>=WET?Math.min(1,sh/p):null}));
-    const gti=median(MODELS.map(m=>MH["global_tilted_irradiance_"+m]?.[i]));
-    const raw=Math.min(AC_KW,(gti??0)/1000*KWP*PR), kwh=Math.min(AC_KW,raw*CAL.f);
+    const raw=Math.min(AC_KW,(median(suns)??0)/1000*KWP*PR), kwh=Math.min(AC_KW,raw*CAL.f);
     const valid=rains.filter(v=>v!=null);
     const ei=ET?ET.indexOf(stamp):-1;
     let prob=ei>=0?ensProb(ei):null;
