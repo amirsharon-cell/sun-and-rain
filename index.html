@@ -99,7 +99,7 @@ const SUN_GOOD=350, SUN_LOW=150, RAIN_PROB=30, SCALE=900, WET=0.1;
 const KWP=13.8, TILT=20, AZIMUTH=0, PR=0.8;
 // Calibration: actual inverter totals vs this page's raw estimate. Seeded with Amir's first two days;
 // readings saved on the phone are added and the last 14 days set the factor.
-const CAL_SEED={"2026-12-09":{est:27,act:34},"2026-12-10":{est:40,act:43.5}}, CAL_KEY="sr-cal";
+const CAL_SEED={"2026-12-09":{est:27,act:34},"2026-12-10":{est:40,act:43.5},"2026-12-11":{est:51.9,act:50.2}}, CAL_KEY="sr-cal";
 function calLog(){let l={};try{l=JSON.parse(localStorage.getItem(CAL_KEY)||"{}")||{}}catch(e){}return Object.assign({},CAL_SEED,l)}
 function calSave(l){try{const own={};for(const d in l)if(!CAL_SEED[d]||l[d].act!==CAL_SEED[d].act||l[d].est!==CAL_SEED[d].est)own[d]=l[d];localStorage.setItem(CAL_KEY,JSON.stringify(own));return true}catch(e){return false}}
 function calFactor(){const l=calLog(),days=Object.keys(l).filter(d=>l[d].act>0&&l[d].est>0).sort().slice(-14);
