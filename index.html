@@ -96,7 +96,7 @@ tr.past td{opacity:.45}
 const LAT=32.2547, LON=34.9183, TZ="Asia/Jerusalem";
 const SUN_GOOD=350, SUN_LOW=150, RAIN_PROB=30, SCALE=900, WET=0.1;
 // Your system: 23 x 600 W = 13.8 kWp DC. Tilt, direction and losses are guesses.
-const KWP=13.8, TILT=20, AZIMUTH=0, PR=0.8;
+const KWP=13.8, AC_KW=12.5, TILT=20, AZIMUTH=0, PR=0.8; // inverter caps output at 12.5 kW AC
 // Calibration: actual inverter totals vs this page's raw estimate. Seeded with Amir's first two days;
 // readings saved on the phone are added and the last 14 days set the factor.
 const CAL_SEED={"2026-12-09":{est:27,act:34},"2026-12-10":{est:40,act:43.5},"2026-12-11":{est:51.9,act:50.2}}, CAL_KEY="sr-cal";
@@ -144,7 +144,7 @@ function hoursFor(date){
     const rains=MODELS.map(m=>MH["precipitation_"+m]?.[i]);
     const shw=median(MODELS.map(m=>{const p=MH["precipitation_"+m]?.[i],sh=MH["showers_"+m]?.[i];return p!=null&&sh!=null&&p>=WET?Math.min(1,sh/p):null}));
     const gti=median(MODELS.map(m=>MH["global_tilted_irradiance_"+m]?.[i]));
-    const raw=(gti??0)/1000*KWP*PR, kwh=raw*CAL.f;
+    const raw=Math.min(AC_KW,(gti??0)/1000*KWP*PR), kwh=Math.min(AC_KW,raw*CAL.f);
     const valid=rains.filter(v=>v!=null);
     const ei=ET?ET.indexOf(stamp):-1;
     let prob=ei>=0?ensProb(ei):null;
@@ -182,7 +182,7 @@ function render(){
   const logged=calLog()[date], act=logged&&logged.act>0?logged.act:null;
   if(isToday){const l=calLog();if(!(l[date]&&l[date].act>0)){l[date]={est:+rawDay.toFixed(1)};calSave(l)}}
   $("calForm").hidden=!isToday||act!=null;
-  $("calTxt").textContent="For your 13.8 kWp system, calibrated on "+CAL.n+" day"+(CAL.n===1?"":"s")+" of your real readings (×"+CAL.f.toFixed(2)+"). "+(act!=null?"The page estimated "+Math.round(kwh)+" kWh for this day.":"Enter today's inverter total in the evening to keep it accurate.");
+  $("calTxt").textContent="For your 13.8 kWp system (12.5 kW inverter), calibrated on "+CAL.n+" day"+(CAL.n===1?"":"s")+" of your real readings (×"+CAL.f.toFixed(2)+"). "+(act!=null?"The page estimated "+Math.round(kwh)+" kWh for this day.":"Enter today's inverter total in the evening to keep it accurate.");
   const strong=windows(rows,r=>r.sun>=SUN_GOOD), some=windows(rows,r=>r.sun>=SUN_LOW);
   const peak=rows.reduce((a,r)=>r.sun>a.sun?r:a,rows[0]);
   $("sunBig").textContent=act!=null?act+" kWh "+(day===0?"today":"tomorrow")+" (your reading)":"About "+Math.round(kwh)+" kWh "+(day===0?"today":"tomorrow");
