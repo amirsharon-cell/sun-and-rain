@@ -88,7 +88,7 @@ tr.past td{opacity:.45}
   <div class="rbar"><span id="rtime">Loading radar…</span></div>
   <div class="rbar"><button type="button" class="rbtn" id="rplay">Pause</button><button type="button" class="rbtn" id="rhome">My area</button><button type="button" class="rbtn" id="rsave">Save this view</button></div>
   <p class="foot" id="rnote" style="margin-top:6px">Drag the bar to move through time. Tip: move the map to your street and tap Save this view; it is kept only on this phone.</p>
-  <p class="foot">Forecast blends six models from <a href="https://open-meteo.com/">Open-Meteo</a> (DWD ICON, ECMWF IFS, ECMWF AIFS, NOAA GFS, UK Met Office, Météo-France): bars show the middle value. Rain chance is the share of ECMWF's 51 ensemble runs that rain in that hour; "4/6" shows how many models expect rain. Radar from <a href="https://www.rainviewer.com/">RainViewer</a>, map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. Each row covers that hour (09 = 09:00 to 10:00). Solar output estimates your 13.8 kWp system each hour (fitted to your SolarEdge history), fine-tuned by the daily totals you enter; bars show sunlight on flat ground. Your inverter's AC limit may cap the peak. A walk window is an hour with under 30% rain chance and little or no rain. Cut-offs are guesses and easy to change. Refreshes every 30 minutes.</p>
+  <p class="foot">Forecast blends six models from <a href="https://open-meteo.com/">Open-Meteo</a> (DWD ICON, ECMWF IFS, ECMWF AIFS, NOAA GFS, UK Met Office, Météo-France): bars show the middle value. Rain chance is the share of ECMWF's 51 ensemble runs that rain in that hour; "4/6" shows how many models expect rain. Radar from <a href="https://www.rainviewer.com/">RainViewer</a>, map © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. Each row covers that hour (09 = 09:00 to 10:00). Solar output uses the four models that best matched your panels (ICON, ECMWF IFS, ECMWF AIFS, Météo-France) and estimates your 13.8 kWp system each hour (fitted to your SolarEdge history), fine-tuned by the daily totals you enter; bars show sunlight on flat ground. Your inverter's AC limit may cap the peak. The "likely" range comes from the spread of ECMWF's 51 ensemble runs; real days can still fall outside it. A walk window is an hour with under 30% rain chance and little or no rain. Cut-offs are guesses and easy to change. Refreshes every 30 minutes.</p>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
@@ -111,10 +111,12 @@ function calFactor(){const l=calLog(),days=Object.keys(l).filter(d=>d>="2026-12-
   return {f:Math.min(1.6,Math.max(0.6,f)),n};}
 let CAL=calFactor();
 const MODELS=["icon_seamless","ecmwf_ifs025","ecmwf_aifs025_single","gfs_seamless","ukmo_global_deterministic_10km","meteofrance_seamless"];
+// Solar uses only the four models that did best day-ahead against Amir's SolarEdge output (7-12 Dec 2026); GFS and UKMO were the worst there.
+const SUN_MODELS=["icon_seamless","ecmwf_ifs025","ecmwf_aifs025_single","meteofrance_seamless"];
 const Q="latitude="+LAT+"&longitude="+LON+"&timezone="+encodeURIComponent(TZ)+"&forecast_days=3";
 const U_BASE="https://api.open-meteo.com/v1/forecast?"+Q+"&hourly=temperature_2m,is_day,precipitation_probability&daily=sunrise,sunset";
 const U_MULTI="https://api.open-meteo.com/v1/forecast?"+Q+"&hourly=shortwave_radiation,precipitation,showers&models="+MODELS.join(",");
-const U_ENS="https://ensemble-api.open-meteo.com/v1/ensemble?"+Q+"&hourly=precipitation&models=ecmwf_ifs025";
+const U_ENS="https://ensemble-api.open-meteo.com/v1/ensemble?"+Q+"&hourly=precipitation,shortwave_radiation&models=ecmwf_ifs025";
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const pad=n=>String(n).padStart(2,"0");
@@ -142,7 +144,7 @@ function hoursFor(date){
     const i=T.indexOf(stamp), i0=T.indexOf(date+"T"+pad(h)+":00");
     if(i<0)continue;
     const MH=multi.hourly, ET=ens&&ens.hourly?ens.hourly.time:null;
-    const suns=MODELS.map(m=>MH["shortwave_radiation_"+m]?.[i]);
+    const suns=SUN_MODELS.map(m=>MH["shortwave_radiation_"+m]?.[i]);
     const rains=MODELS.map(m=>MH["precipitation_"+m]?.[i]);
     const shw=median(MODELS.map(m=>{const p=MH["precipitation_"+m]?.[i],sh=MH["showers_"+m]?.[i];return p!=null&&sh!=null&&p>=WET?Math.min(1,sh/p):null}));
     const raw=Math.min(AC_KW,(median(suns)??0)/1000*KWP*PR), kwh=Math.min(AC_KW,raw*CAL.f);
@@ -185,8 +187,17 @@ function render(){
   $("calForm").hidden=!isToday||act!=null;
   $("calTxt").textContent="For your 13.8 kWp system (12.5 kW inverter), calibrated on "+CAL.n+" day"+(CAL.n===1?"":"s")+" of your real readings (×"+CAL.f.toFixed(2)+"). "+(act!=null?"The page estimated "+Math.round(kwh)+" kWh for this day.":"Enter today's inverter total in the evening to keep it accurate.");
   const strong=windows(rows,r=>r.sun>=SUN_GOOD), some=windows(rows,r=>r.sun>=SUN_LOW);
+  // Likely range: spread of ECMWF's 51 ensemble runs (10th to 90th percentile daily output), applied around the main estimate.
+  let rng="";
+  if(act==null&&ens&&ens.hourly){const EH=ens.hourly,tots=[];
+    for(const k in EH){if(!k.startsWith("shortwave_radiation"))continue;let t=0,ok=0;
+      rows.forEach(r=>{const st=r.h===23?null:date+"T"+pad(r.h+1)+":00";const i=st?EH.time.indexOf(st):-1;const v=i>=0?EH[k][i]:null;if(v!=null){ok++;t+=Math.min(AC_KW,v/1000*KWP*PR*CAL.f)}});
+      if(ok>=12)tots.push(t)}
+    if(tots.length>=10){tots.sort((a,b)=>a-b);const q=f=>tots[Math.min(tots.length-1,Math.floor(f*(tots.length-1)+0.5))];
+      const p50=median(tots);if(p50>1){let lo=Math.round(kwh*q(0.1)/p50),hi=Math.round(kwh*q(0.9)/p50);
+        lo=Math.min(lo,Math.round(kwh)-1);hi=Math.max(hi,Math.round(kwh)+1);rng=" (likely "+lo+"–"+hi+")"}}}
   const peak=rows.reduce((a,r)=>r.sun>a.sun?r:a,rows[0]);
-  $("sunBig").textContent=act!=null?act+" kWh "+(day===0?"today":"tomorrow")+" (your reading)":"About "+Math.round(kwh)+" kWh "+(day===0?"today":"tomorrow");
+  $("sunBig").textContent=act!=null?act+" kWh "+(day===0?"today":"tomorrow")+" (your reading)":"About "+Math.round(kwh)+" kWh "+(day===0?"today":"tomorrow")+rng;
   $("sunTxt").textContent=(some.length?"Panels producing "+fmtW(some)+". ":"")+"Peak around "+pad(peak.h)+":00 ("+Math.round(peak.sun)+" W/m²). "+
     (strong.length?"Strongest "+fmtW(strong)+". ":"Weak sun all day. ")+"Sunrise "+t5(D.sunrise[day])+", sunset "+t5(D.sunset[day])+".";
   // Rain
