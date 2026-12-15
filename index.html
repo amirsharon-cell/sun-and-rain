@@ -99,10 +99,12 @@ const SUN_GOOD=350, SUN_LOW=150, RAIN_PROB=30, SCALE=900, WET=0.1;
 // Fitted 2026-12-11 to Amir's SolarEdge hourly output (7-11 Dec): a flat or east-west layout matches best,
 // so output ~= flat-ground sunlight x 13.8 kWp x 1.12. Inverter caps output at 12.5 kW AC.
 const KWP=13.8, AC_KW=12.5, PR=1.12;
-// Calibration: actual inverter totals vs this page's raw estimate. Seeded with Amir's first two days;
+// Calibration: actual inverter totals (SolarEdge) vs this page's raw day-ahead estimate (4-model median), re-seeded 2026-12-15 with 7-15 Dec;
 // (grid-connected 6 Dec 2026; earlier zero-export days are ignored). Readings saved on the phone are added and the last 14 days set the factor.
-const CAL_SEED={"2026-12-07":{est:37.1,act:39.1},"2026-12-08":{est:45.2,act:50.3},"2026-12-09":{est:31.2,act:34.1},"2026-12-10":{est:43.4,act:43.6},"2026-12-11":{est:53.2,act:50.3}}, CAL_KEY="sr-cal2";
-function calLog(){let l={};try{l=JSON.parse(localStorage.getItem(CAL_KEY)||"{}")||{}}catch(e){}return Object.assign({},CAL_SEED,l)}
+const CAL_SEED={"2026-12-07":{est:37.7,act:39.1},"2026-12-08":{est:46.7,act:50.3},"2026-12-09":{est:35.9,act:34.1},"2026-12-10":{est:41.9,act:43.6},"2026-12-11":{est:53.6,act:50.3},"2026-12-12":{est:51.8,act:45.7},"2026-12-13":{est:48.8,act:38.5},"2026-12-14":{est:41.2,act:36.7},"2026-12-15":{est:42.7,act:38.5}}, CAL_KEY="sr-cal2";
+function calLog(){let l={};try{l=JSON.parse(localStorage.getItem(CAL_KEY)||"{}")||{}}catch(e){}
+  // A phone entry without a reading never hides a seeded SolarEdge reading for the same day.
+  const o=Object.assign({},CAL_SEED);for(const d in l){const s=CAL_SEED[d],x=l[d]||{};o[d]=s&&s.act>0&&!(x.act>0)?s:Object.assign({},s,x)}return o}
 function calSave(l){try{const own={};for(const d in l)if(!CAL_SEED[d]||l[d].act!==CAL_SEED[d].act||l[d].est!==CAL_SEED[d].est)own[d]=l[d];localStorage.setItem(CAL_KEY,JSON.stringify(own));return true}catch(e){return false}}
 function calFactor(){const l=calLog(),days=Object.keys(l).filter(d=>d>="2026-12-07"&&l[d].act>0&&l[d].est>0).sort().slice(-14);
   const a=days.reduce((s,d)=>s+l[d].act,0),e=days.reduce((s,d)=>s+l[d].est,0);
